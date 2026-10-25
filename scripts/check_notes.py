@@ -398,6 +398,8 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
                 scan_prose(line, i, in_text_fence=True)
             continue
         if kind in {"code", "comment"}:
+            # 注释与缩进代码也是正文中的独立块，前后的单个空行不算连续空行。
+            blank_run = 0
             continue
 
         if not line.strip():

@@ -226,6 +226,16 @@ class CheckNotesTests(unittest.TestCase):
                 "    # 缩进代码\n## 正常标题\n#没有空格\n")
         self.assertFalse(any(f.kind == "H1" for f in check_file(self.write_note(text), {}, None, self.rules)))
 
+    def test_comment_block_resets_blank_line_run(self):
+        note = self.write_note(
+            "## 1. 标题\n\n正文。\n\n"
+            "<!-- 待截图 S01 | 页面 | 操作：提交 | 保留：结果 | 核对：有内容 -->\n\n"
+            "后续正文。\n"
+        )
+        self.assertFalse(any(f.kind == "空行" for f in check_file(note, {}, None, self.rules)))
+        doubled = self.write_note("## 1. 标题\n\n正文。\n\n\n后续正文。\n", "doubled.md")
+        self.assertTrue(any(f.kind == "空行" for f in check_file(doubled, {}, None, self.rules)))
+
     def test_setext_does_not_bridge_fences_or_blank_lines(self):
         for text in ["正文\n\n====\n", "正文\n```text\n输出\n```\n====\n", "## 标题\n====\n"]:
             with self.subTest(text=text):
