@@ -31,7 +31,7 @@ metadata:
 | 课程复审后需要建议验证、源码同步或发布的下一步 | [课程复审到发布参考](references/course-review-to-publish.md)；按需采用，不强制执行或扩展授权 |
 | Python 环境、依赖、分层命名、logging、API 模型或增量代码 | [Python 教程](references/python-tutorials.md) |
 | Redis、SQL、shell 等命令与输出 | [命令验证](references/command-validation.md) |
-| 调用顺序、数据流、分支、状态或模块图解 | [图解规则](references/diagrams.md) |
+| 调用顺序、数据流、分支、状态或模块图解；选择手绘、默认外观或 SVG | [图解规则](references/diagrams.md) |
 | 文风、人称、检查器配置或替换示例 | [禁用词与配置](references/banned-phrases.md)；需要示例时读 [正反例](references/examples.md) |
 
 ## 默认写作流程
