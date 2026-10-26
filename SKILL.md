@@ -55,6 +55,8 @@ python scripts/check_notes.py path/to/doc.md
 
 含 Python 代码的任务同样必须运行当前检查器。新增 PEP 8、Pydantic 2、SQLAlchemy 2、FastAPI 生命周期和异常相关闸门的规则、官方依据、版本前提及单块例外集中见 [Python 与框架闸门](references/python-gates.md)。错误示例和作者已确定的例外需要说明用途与原因，不能批量豁免主线来清空报错。
 
+采用统一响应的项目还需通过 ERR202：API 层直接判断的业务失败使用 `raise HTTPException`，Service 等非 API 业务层使用 `BusinessError`；统一异常处理器负责错误响应与真实 HTTP 状态。不能将 `return Response(code=404, ...)` 当作设置了 HTTP404。识别边界及例外见上述闸门文档，不对普通 FastAPI 单点示例强加统一响应设计。
+
 只在发现有依据且可复用的新规则时提出技能改进建议，经用户确认后更新。规则保持单一归属，详细流程放 references；新增入口须说明何时读取。同步维护主副本、安装副本和维护仓库，修改规则或脚本后运行：
 
 ```bash

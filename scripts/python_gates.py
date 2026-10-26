@@ -23,6 +23,7 @@ RULES = {
     "SA204": "写操作缺少异常回滚",
     "LOG201": "异常处理器日志",
     "ERR201": "原始异常响应",
+    "ERR202": "业务错误分层",
 }
 
 
@@ -201,6 +202,43 @@ def check_python_practices(lines, scanner, config):
                         for node in block["tree"].body if isinstance(node, ast.Assign)
                         for target in node.targets if isinstance(target, ast.Name)}
     route_methods = {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route", "add_api_route"}
+    http_exceptions = {"fastapi.HTTPException", "fastapi.exceptions.HTTPException", "starlette.exceptions.HTTPException"}
+    business_errors = {value for value in imports.values() if value.endswith(".BusinessError")}
+    business_errors.update(cls.name for cls in classes if cls.name == "BusinessError")
+    # Incremental lessons can inherit BusinessError's import from an earlier lesson.
+    business_context = bool(business_errors) or any(
+        isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and name_of(node.exc.func) == "BusinessError"
+        for block in parsed if block["tree"] is not None for node in ast.walk(block["tree"])
+    )
+    response_roots = {value for value in imports.values() if value.endswith(".Response")
+                      and not value.startswith(("fastapi.", "starlette.", "requests.", "httpx."))}
+    response_roots.update(cls.name for cls in classes if cls.name == "Response" and cls.name in models)
+    layered_errors = business_context or bool(response_roots)
+
+    def is_business_error(call):
+        return (isinstance(call, ast.Call) and (canonical(call.func) in business_errors
+                or name_of(call.func) == "BusinessError" and "BusinessError" not in imports and business_context))
+
+    def error_response(call):
+        """Return definite/dynamic error kind without executing response helpers."""
+        if not isinstance(call, ast.Call):
+            return None
+        target = canonical(call.func)
+        root = target.rsplit(".", 1)[0] if target.endswith(".error") else target
+        known = root in response_roots or root == "Response" and "Response" not in imports and business_context
+        if not known:
+            return None
+        if target.endswith(".error"):
+            return "error"
+        code = next((kw.value for kw in call.keywords if kw.arg == "code"), None)
+        if isinstance(code, ast.Constant):
+            value = code.value
+            if isinstance(value, str) and value.strip().isdigit():
+                value = int(value.strip())
+            if isinstance(value, int) and not isinstance(value, bool):
+                return "error" if value >= 400 else None
+            return "dynamic"
+        return "dynamic" if code is not None else None
 
     def route_call(call, block):
         if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute) or call.func.attr not in route_methods:
@@ -507,6 +545,18 @@ def check_python_practices(lines, scanner, config):
                     current = parents.get(current)
                 return None
 
+            def error_layer(function):
+                if function is None:
+                    return None
+                if function.name in handlers or any(
+                    isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "exception_handler"
+                    for d in function.decorator_list
+                ):
+                    return "handler"
+                if any(route_call(d, block) for d in function.decorator_list) or block["path"].startswith("app/api/"):
+                    return "api"
+                return "business" if block["path"].startswith("app/") else None
+
             executable = False
             for node in tree.body:
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -523,7 +573,13 @@ def check_python_practices(lines, scanner, config):
                     for decorator in node.decorator_list:
                         if route_call(decorator, block): check_metadata(decorator, emit)
                     check_transactions(node, block, parents, emit)
-                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_api_route" and route_call(node, block):
+                if layered_errors and isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                    layer = error_layer(ancestor(node, (ast.FunctionDef, ast.AsyncFunctionDef)))
+                    if layer == "business" and canonical(node.exc.func) in http_exceptions:
+                        emit("ERR202", node, "Service 等非 API 业务层使用 BusinessError；HTTPException 由 API 层抛出")
+                    elif layer == "api" and is_business_error(node.exc):
+                        emit("ERR202", node, "API 层直接判断的业务失败使用 raise HTTPException(status_code=..., detail=...)；BusinessError 由非 API 业务层抛出")
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_api_route" and route_call(node, block):
                     check_metadata(node, emit)
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
                     if ancestor(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
@@ -551,7 +607,7 @@ def check_python_practices(lines, scanner, config):
                 if isinstance(node, ast.Return) and node.value is not None:
                     function = ancestor(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                     if function is not None:
-                        is_route = False
+                        is_route = any(route_call(d, block) for d in function.decorator_list)
                         handled = handlers.get(function.name)
                         for decorator in function.decorator_list:
                             if isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute):
@@ -559,8 +615,18 @@ def check_python_practices(lines, scanner, config):
                                     is_route = True
                                 if decorator.func.attr == "exception_handler" and decorator.args:
                                     handled = canonical(decorator.args[0])
-                        if is_route and isinstance(node.value, ast.Call) and canonical(node.value.func) in {"fastapi.HTTPException", "starlette.exceptions.HTTPException"}:
+                        if is_route and isinstance(node.value, ast.Call) and canonical(node.value.func) in http_exceptions:
                             emit("FA202", node, "路由中的 HTTPException 应使用 raise 抛出，不能 return 为普通返回对象")
+                        if layered_errors:
+                            layer = error_layer(function)
+                            response_kind = error_response(node.value)
+                            if layer in {"api", "business"} and response_kind:
+                                if response_kind == "dynamic":
+                                    emit("ERR202", node, "动态 Response.code 无法静态确认成功或失败；人工核对错误分层及真实 HTTP 状态码", "WARN")
+                                else:
+                                    detail = ("API 层业务失败应 raise HTTPException；仅 return Response(code=错误码, ...) 不会设置真实 HTTP 状态码"
+                                              if layer == "api" else "非 API 业务层应 raise BusinessError，由全局处理器生成统一错误响应")
+                                    emit("ERR202", node, detail)
                         if handled in {"Exception", "BaseException", "sqlalchemy.exc.SQLAlchemyError"}:
                             args = function.args.posonlyargs + function.args.args
                             exc_names = {args[1].arg} if len(args) == 2 else set()

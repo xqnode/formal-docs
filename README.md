@@ -41,6 +41,7 @@ formal-docs/
     test_fastapi_annotations.py   # FastAPI 参数声明闸门回归
     test_python_gates.py          # 官方 API、导入与异常闸门回归
     test_api_transaction_gates.py # 接口说明与读写事务闸门回归
+    test_error_layer_gates.py     # API 与非 API 业务错误分层闸门回归
 ```
 
 ## 安装
@@ -83,6 +84,8 @@ FastAPI 教程默认启用参数声明闸门：Python 围栏中的旧式 `Query`
 Python 代码还检查 PEP 8 导入、裸 except、Pydantic 2 旧 API/配置、SQLAlchemy 2 旧查询/执行、FastAPI 旧生命周期与异常回调等。版本识别、官方依据、逐规则例外及无法机械判断的内容见 [Python 与框架闸门](references/python-gates.md)。
 
 课程约定同时启用 FA203（业务路由显式填写非空 `summary`、`description`）、SA203（只读查询不显式回滚）、SA204（拥有提交边界的写操作保留异常回滚）。识别自动回滚的 `begin()` 上下文；动态说明或无法判断的 SQL 需人工核对。细则见上述闸门文档。
+
+统一响应项目还启用 ERR202：API 层直接判断的失败使用 `raise HTTPException`，Service 等非 API 业务层使用 `BusinessError`，由统一异常处理器生成错误响应并设置真实 HTTP 状态码；不能只返回带错误 code 的普通响应模型。
 
 常用参数：
 

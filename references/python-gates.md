@@ -26,6 +26,15 @@
 | SA204 | 本函数调用 Session 的 `commit()`，但数据库异常路径缺少同一 Session 的回滚保护 | 作者确定的写操作约定；保留 `except SQLAlchemyError: db.rollback(); raise` 等异常处理，或使用具有自动回滚语义的 `with/async with db.begin()`。依据：[SQLAlchemy 事务上下文](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#framing-out-a-begin-commit-rollback-block) |
 | LOG201 | 已注册的同步异常回调中，已知 logger 在 `except` 上下文外使用 `exception()`，却没有显式传入异常实例 | [Python logging 异常信息](https://docs.python.org/3/library/logging.html#logging.Logger.exception)及本技能的跨线程处理器约定；`exc_info=True` 仍依赖当前上下文，使用 `exc_info=exc`；正常 `except` 内日志不报错 |
 | ERR201 | 已注册的未知异常或 SQLAlchemyError 处理器，在返回表达式中直接包含 `str(exc)` / `repr(exc)` | 本技能的服务端错误公开范围约定；返回安全提示，原始信息写日志。明确的 BusinessError 提示不按未知故障处理 |
+| ERR202 | 已采用统一响应或 BusinessError 的项目，非 API 业务层直接抛 HTTPException、API 层直接抛 BusinessError，或业务函数直接返回统一模型的错误响应 | 作者确定的分层约定；API 层直接判断的失败用 `raise HTTPException(status_code=..., detail=...)`，Service 等非 API 业务层用 `raise BusinessError(...)`；全局处理器生成统一错误响应。只返回 `Response(code=404, ...)` 不会自动设置 HTTP404 |
+
+## 业务错误的分层检查
+
+API 层正常结果继续返回项目的 `Response`；当 API 层直接判断商品不存在等业务失败时，使用 `raise HTTPException(status_code=404, detail="商品不存在")`。Service 及其他非 API 业务层用 `BusinessError` 表达业务失败，继续由全局处理器设置 HTTP 状态并生成统一响应。API 不必再次捕获 Service 传出的 BusinessError；原始数据库异常的回滚、记录和重抛规则保持原样。不能用普通的 `return Response(code=404, message="商品不存在")` 替代 HTTP404。
+
+ERR202 仅在代码中识别到项目统一 Response 模型或 BusinessError 上下文时启用，不要求普通 FastAPI 教程引入本课程的自定义异常。通过已识别 HTTP 路由及 `app/api/*.py` 标题判断 API 层，通过其他 `app/*.py` 路径标题判断非 API 业务层；缺少位置证据时不根据函数名猜层级。支持导入别名及分步示例继承的名称；静态检查直接抛出的异常构造调用、返回的 `.error()` 和明确大于等于400的 `Response.code`（含数字字符串）。动态 code 输出 WARN，需人工核对。动态异常变量、自定义工厂、跨文件封装和完整调用链不在已证明范围内。
+
+已注册的统一异常处理函数可以构造错误响应；框架的 FastAPI/Starlette Response 不当作项目的 Pydantic Response，成功结果也不拦截。识别这些例外不代表验证了运行时 HTTP 状态码；仍须核对实际响应。FA202 继续拒绝路由中 `return HTTPException(...)`，正确写法是 `raise`。
 
 ## 接口说明与事务规则的识别边界
 
