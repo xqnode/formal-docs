@@ -33,10 +33,14 @@ formal-docs/
     course-review-to-publish.md    # 课程复审到发布的可选参考，不自动执行
   scripts/
     check_notes.py                # 自检脚本
+    python_gates.py               # Python 与框架静态闸门，不执行示例
     extract_blocks.py             # 只读抽取命令与输出，不执行
   tests/
     test_check_notes.py           # 回归测试
     test_extract_blocks.py        # 抽取工具回归测试
+    test_fastapi_annotations.py   # FastAPI 参数声明闸门回归
+    test_python_gates.py          # 官方 API、导入与异常闸门回归
+    test_api_transaction_gates.py # 接口说明与读写事务闸门回归
 ```
 
 ## 安装
@@ -73,6 +77,12 @@ python scripts/check_notes.py docs/note.md
 ```
 
 输出按 `ERROR / WARN / INFO` 分级并带行号，有 ERROR 时退出码为 1。
+
+FastAPI 教程默认启用参数声明闸门：Python 围栏中的旧式 `Query`、`Path`、`Depends` 参数默认值报 ERROR，要求采用 `Annotated`。当前版本写作、修改与审查交付前必须运行检查；规则、单块例外与覆盖边界见 [FastAPI 参数声明闸门](references/banned-phrases.md#fastapi-参数声明闸门)。
+
+Python 代码还检查 PEP 8 导入、裸 except、Pydantic 2 旧 API/配置、SQLAlchemy 2 旧查询/执行、FastAPI 旧生命周期与异常回调等。版本识别、官方依据、逐规则例外及无法机械判断的内容见 [Python 与框架闸门](references/python-gates.md)。
+
+课程约定同时启用 FA203（业务路由显式填写非空 `summary`、`description`）、SA203（只读查询不显式回滚）、SA204（拥有提交边界的写操作保留异常回滚）。识别自动回滚的 `begin()` 上下文；动态说明或无法判断的 SQL 需人工核对。细则见上述闸门文档。
 
 常用参数：
 

@@ -75,7 +75,25 @@
 
 ---
 
+## FastAPI 参数声明闸门
+
+`check_notes.py` 默认检查包含 FastAPI 上下文的 `python`、`py`、`python3` 围栏。默认值位置使用 `Query`、`Path`、`Depends`、`Body`、`Header`、`Cookie`、`File`、`Form`、`Security` 报 `ERROR` 并使命令退出码为1。改用 `Annotated[类型, ...]`；默认值写在参数的 `=` 后，路径参数保持必填。`Annotated` 内部的参数声明再次设置 `default` 也报错。
+
+检查通过 AST 静态解析，不导入或执行文档代码；支持跨代码块展示的 FastAPI 导入、导入别名、异步函数、仅关键字参数、多行签名和参数片段。字符串、注释、普通 Python 默认值及原始输出不按参数声明处理。相关 FastAPI 片段无法解析时会报 `FastAPI检查覆盖` ERROR，不能静默跳过后声称通过。
+
+确实用于旧写法对照、明确的版本限制或作者已确定的例外时，在对应 Python 围栏前单独写一行：
+
+```text
+<!-- formal-docs: fastapi-legacy-example reason="旧写法对照，不用于主线" -->
+```
+
+原因必须非空，标记只豁免紧随其后的一个代码块，允许中间有空行；存在正文或其他块时标记失效。豁免会输出包含原因的 INFO，不能在整个项目关闭此闸门。未经作者决定，不得通过添加标记来掩盖主线旧写法。
+
+这不是任意 Python 程序的语义分析器：以文档中的 FastAPI 名称或导入识别上下文，不能可靠解析动态赋值的别名、所有作用域遮蔽和跨文件定义。行内代码、表格及未标记为 Python 的围栏不执行此参数检查。代码可运行不等于符合官方推荐，机械检查通过也不代表所有官方规范都已核实，仍需人工核对相关版本文档。
+
 ## 项目配置 `.formal-docs.json`
+
+Python 官方写法闸门默认启用。Pydantic/SQLAlchemy 版本配置及逐规则例外见 [Python 与框架闸门](python-gates.md)，不能用 `allow_line_patterns` 关闭代码检查。
 
 通常放在项目根目录；脚本会从文档目录向上查找最近的配置文件。也可通过 `--config` 指定；指定后只读取该配置，不再自动发现其他配置。
 

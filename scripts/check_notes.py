@@ -14,10 +14,17 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import sys
+import textwrap
 from pathlib import Path
+
+if __package__:
+    from .python_gates import check_python_practices
+else:
+    from python_gates import check_python_practices
 
 # ---- 规则与 Markdown 结构 ---------------------------------------------------
 
@@ -121,7 +128,7 @@ def markdown_lines(lines, *, normalized=False):
             comment_start = 0 if in_comment_block else line.index("<!--") + 4
             in_comment_block = "-->" not in line[comment_start:]
             in_paragraph = False
-            yield number, raw, "comment", ""
+            yield number, line if normalized else raw, "comment", ""
             continue
 
         match = FENCE.match(line)
@@ -131,7 +138,7 @@ def markdown_lines(lines, *, normalized=False):
                 in_paragraph = False
                 yield number, raw, "close", ""
             else:
-                yield number, raw, "body", ""
+                yield number, line if normalized else raw, "body", ""
         elif match and not (match[1][0] == "`" and "`" in match[2]):
             in_paragraph = False
             marker_char, marker_length, opening_line = match[1][0], len(match[1]), number
@@ -245,6 +252,129 @@ def review_hints(lines, cfg):
     return findings
 
 
+def check_fastapi_annotations(lines):
+    """Check Python examples without importing or executing document code."""
+    helpers = {"Query", "Path", "Depends", "Body", "Header", "Cookie", "File", "Form", "Security"}
+    aliases, modules, annotated_names, other_imports = {}, set(), {"Annotated"}, set()
+    blocks, body, opening, language, exemption = [], [], 0, "", None
+    pending = None
+    findings = []
+    marker = re.compile(r"^\s*<!-- formal-docs: fastapi-legacy-example reason=\"([^\"\n]+)\" -->\s*$")
+    for number, line, kind, info in markdown_lines(lines, normalized=True):
+        if language and kind not in {"body", "close", "unclosed"}:
+            # Leaving a quote/list also ends its fenced block in markdown_lines.
+            if language in {"python", "py", "python3"}:
+                blocks.append((opening, textwrap.dedent("\n".join(body)), exemption))
+            language = ""
+        if kind == "comment":
+            match = marker.fullmatch(line)
+            pending = match.group(1).strip() if match and match.group(1).strip() else None
+        elif kind == "open":
+            opening, language, body, exemption = number, info, [], pending
+            pending = None
+        elif kind == "body":
+            body.append(line)
+        elif kind in {"close", "unclosed"}:
+            if language in {"python", "py", "python3"}:
+                blocks.append((opening, textwrap.dedent("\n".join(body)), exemption))
+            language = ""
+        elif line.strip():
+            pending = None
+
+    # Imports may be shown in a separate earlier code block. Resolve aliases once
+    # for the document; this is a syntax gate, not Python runtime name resolution.
+    parsed = []
+    fastapi_context = bool(re.search(r"\bfastapi\b", "\n".join(lines), re.I))
+    for opening, code, exemption in blocks:
+        tree, shift = None, 0
+        for candidate, offset in ((code, 0), (code + "\n    pass", 0),
+                                  ("def __fragment__(\n" + code + "\n):\n    pass", 1)):
+            try:
+                tree = ast.parse(candidate)
+                shift = offset
+                break
+            except SyntaxError:
+                continue
+        parsed.append((opening, code, exemption, tree, shift))
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module != "fastapi":
+                other_imports.update(item.asname or item.name for item in node.names)
+            if isinstance(node, ast.ImportFrom) and node.module in {"typing", "typing_extensions"}:
+                annotated_names.update(item.asname or item.name for item in node.names if item.name == "Annotated")
+            if isinstance(node, ast.ImportFrom) and node.module == "fastapi":
+                fastapi_context = True
+                for item in node.names:
+                    if item.name in helpers:
+                        aliases[item.asname or item.name] = item.name
+                    elif item.name == "*":
+                        aliases.update({name: name for name in helpers})
+            elif isinstance(node, ast.Import):
+                for item in node.names:
+                    if item.name == "fastapi":
+                        fastapi_context = True
+                        modules.add(item.asname or item.name)
+    if not fastapi_context:
+        return findings
+    # Bare names also occur in signature-only examples whose imports are inherited.
+    names = {name: name for name in helpers if name not in other_imports}
+    names.update(aliases)
+
+    def helper(call):
+        if not isinstance(call, ast.Call):
+            return None
+        target = call.func
+        if isinstance(target, ast.Name):
+            return names.get(target.id)
+        if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                and target.value.id in modules and target.attr in helpers):
+            return target.attr
+        return None
+
+    for opening, code, exemption, tree, shift in parsed:
+        if exemption:
+            findings.append(Finding("INFO", opening, "FastAPI对照豁免", f"仅此代码块：{exemption}"))
+            continue
+        if tree is None:
+            tokens = "|".join(re.escape(name) for name in names)
+            if re.search(r"\b(?:" + tokens + r")\s*\(", code):
+                findings.append(Finding("ERROR", opening, "FastAPI检查覆盖", "Python 片段无法解析，不能确认参数规范；补全可解析示例，旧写法对照须显式标注原因"))
+            continue
+        for node in ast.walk(tree):
+            declarations = []
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                positional = node.args.posonlyargs + node.args.args
+                declarations.extend(zip(positional[len(positional) - len(node.args.defaults):], node.args.defaults))
+                declarations.extend((arg, default) for arg, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is not None)
+            elif isinstance(node, ast.AnnAssign):
+                # A single parameter declaration is also valid as AnnAssign syntax.
+                value = node.value
+                # A trailing comma in a parameter-only snippet parses as a tuple.
+                if isinstance(value, ast.Tuple) and len(value.elts) == 1:
+                    value = value.elts[0]
+                declarations.append((node.target, value))
+            for arg, default in declarations:
+                name = helper(default)
+                if name:
+                    parameter = getattr(arg, "arg", getattr(arg, "id", "参数"))
+                    detail = f"{parameter} 使用默认值位置的 {name}()；改用 Annotated[类型, {name}(...)]"
+                    if name == "Query":
+                        detail += "，默认值写在参数的 = 后"
+                    elif name == "Path":
+                        detail += "，路径参数保持必填"
+                    findings.append(Finding("ERROR", opening + default.lineno - shift, "FastAPI参数声明", detail))
+            # Putting the default back inside Annotated's Query is invalid FastAPI.
+            if isinstance(node, ast.Subscript) and (
+                isinstance(node.value, ast.Name) and node.value.id in annotated_names
+                or isinstance(node.value, ast.Attribute) and node.value.attr == "Annotated"
+            ):
+                for part in ast.walk(node.slice):
+                    if helper(part) in helpers - {"Depends", "Security"} and any(kw.arg == "default" for kw in part.keywords):
+                        findings.append(Finding("ERROR", opening + part.lineno - shift, "FastAPI参数声明", "Annotated 内的参数声明不应设置 default；默认值写在参数的 = 后，路径参数保持必填"))
+    return findings
+
+
 def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = None,
                *, person_style: str | None = None) -> list[Finding]:
     raw = path.read_bytes()
@@ -253,6 +383,8 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings: list[Finding] = []
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
+    findings.extend(check_fastapi_annotations(lines))
+    findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
     for option in ("check_link_labels", "check_troubleshooting_identifiers"):
         if option in cfg and not isinstance(cfg[option], bool):
             findings.append(Finding("WARN", 0, "配置", f"{option} 必须是布尔值；该提示已忽略"))

@@ -1,0 +1,78 @@
+# Python 与框架代码的机械闸门
+
+写作、修改和审查交付前，对当前文档运行 `python scripts/check_notes.py 文件.md`。检测到 ERROR 时退出码为1；只读审查报告问题，不自动改正文。规则只静态解析 Python 围栏，不运行文档代码、不连接数据库、不安装依赖。
+
+## 已实现的检查
+
+以下规则默认启用。官方推荐与本技能的更严格约定分别标明；旧 API 受支持不代表主线应继续采用，报错也不表示该 API 已被删除。
+
+| 规则 | 拦截条件与建议 | 依据及限制 |
+| --- | --- | --- |
+| FastAPI参数声明 | 默认值位置使用 `Query`、`Path`、`Depends`、`Body`、`Header`、`Cookie`、`File`、`Form`、`Security`；改用 `Annotated`，默认值写在参数的 `=` 后 | [FastAPI 参数声明官方推荐](https://fastapi.tiangolo.com/tutorial/query-params-str-validations/)；`Annotated` 内再次设置 `default` 也报错 |
+| PY000 | Python 围栏无法解析；补全代码或明确它只是语法示意 | 本技能要求区分可运行代码与示意；支持补全仅缺函数体的签名及参数声明片段，无法补全的故障示例须标注例外 |
+| PY101 | 函数内导入；移到模块顶部 | 本技能比 [PEP 8 的导入建议](https://peps.python.org/pep-0008/#imports)更严格；仅已确认循环依赖且写明关系时允许例外 |
+| PY102 | `import os, sys` 等一行导入多个模块 | PEP 8；`from os import path, name` 不报错 |
+| PY103 | `from module import *` | PEP 8；公开 API 重导出例外需要说明原因 |
+| PY104 | 同一个代码块内，在全局赋值、函数定义或其他代码之后才写模块导入 | PEP 8；模块文档字符串和 `__all__` 等 dunder 声明不阻断导入。分步展示的新增导入单独放块，不按整篇代码块顺序判断 |
+| PY105 | 裸 `except:` | [PEP 8 异常捕获建议](https://peps.python.org/pep-0008/#programming-recommendations)；捕获具体异常，普通兜底使用 `Exception`，资源清理使用 `finally`；需要捕获退出信号后重抛的示例可解释后豁免 |
+| PD201 | 已确认 Pydantic 2，且已知模型或模型实例使用 `dict/json/parse_obj/parse_raw/from_orm/copy/schema`；或从 `pydantic` 导入旧验证装饰器 | [Pydantic 2 迁移指南](https://docs.pydantic.dev/latest/migration/)；提示对应新 API，不自动改写验证器语义，不因任意对象有同名方法就报错 |
+| PD202 | Pydantic 2 模型仍定义内部 `class Config` | 同上；使用 `model_config`，ORM 属性读取使用 `from_attributes`；显式的 `pydantic.v1` 兼容模型不报错 |
+| SA201 | 已确认 SQLAlchemy 2 的 Session 对象调用 `query()` | [SQLAlchemy 2 ORM 迁移指南](https://docs.sqlalchemy.org/en/20/changelog/migration_20.html#orm-usage)；使用 `select()` 和 Session 查询方法，按主键查找用 `Session.get()`；其他对象的 `query()` 不报错 |
+| SA202 | 已确认 SQLAlchemy 2，由 `create_engine()` 得到的 Engine 调用 `execute()` | 同上；通过 Connection 或 Session 执行并明确事务范围，不把所有 `execute()` 都当作错误 |
+| FA201 | 已知 FastAPI/APIRouter 对象调用 `on_event()` | [FastAPI 生命周期官方推荐](https://fastapi.tiangolo.com/advanced/events/)；已有生命周期管理改用 `lifespan`，不要求原本没有生命周期需求的示例增加该机制 |
+| FA202 | 已知 FastAPI 路由直接 `return HTTPException(...)` | [FastAPI 异常官方说明](https://fastapi.tiangolo.com/tutorial/handling-errors/)；应使用 `raise`，普通异常工厂函数不按路由处理 |
+| FA203 | 业务 HTTP 路由缺少显式、非空字符串 `summary` 或 `description`，或设置为空值 | 作者确定的课程约定；[FastAPI 接口配置](https://fastapi.tiangolo.com/tutorial/path-operation-configuration/)支持这些字段，但框架不强制二者必填。函数名、文档字符串不能替代本课程的显式声明；`include_in_schema=False` 的隐藏接口除外 |
+| SA203 | 已识别的只读查询函数显式调用 Session 的 `rollback()` | 作者确定的请求级 Session 约定；查询异常可记录并重抛，由 `get_db()` 关闭 Session、清理事务和连接。不代表查询没有事务；不改变新增、修改、删除的异常回滚 |
+| SA204 | 本函数调用 Session 的 `commit()`，但数据库异常路径缺少同一 Session 的回滚保护 | 作者确定的写操作约定；保留 `except SQLAlchemyError: db.rollback(); raise` 等异常处理，或使用具有自动回滚语义的 `with/async with db.begin()`。依据：[SQLAlchemy 事务上下文](https://docs.sqlalchemy.org/en/20/orm/session_basics.html#framing-out-a-begin-commit-rollback-block) |
+| LOG201 | 已注册的同步异常回调中，已知 logger 在 `except` 上下文外使用 `exception()`，却没有显式传入异常实例 | [Python logging 异常信息](https://docs.python.org/3/library/logging.html#logging.Logger.exception)及本技能的跨线程处理器约定；`exc_info=True` 仍依赖当前上下文，使用 `exc_info=exc`；正常 `except` 内日志不报错 |
+| ERR201 | 已注册的未知异常或 SQLAlchemyError 处理器，在返回表达式中直接包含 `str(exc)` / `repr(exc)` | 本技能的服务端错误公开范围约定；返回安全提示，原始信息写日志。明确的 BusinessError 提示不按未知故障处理 |
+
+## 接口说明与事务规则的识别边界
+
+FA203 检查已识别 FastAPI/APIRouter 的 HTTP 装饰器和 `add_api_route()`；增量笔记中，`app/api/*.py` 文件标题下继承的 `app`、`router` 也会检查。静态字典展开可解析，动态说明或未知 `**kwargs` 输出 WARN，须人工核对 OpenAPI；WebSocket 和已知其他库的同名对象不套用此规则。
+
+SA203、SA204 根据已识别 Session/AsyncSession 的实际操作判断，不按函数名或 GET/POST 猜测。支持部分注解、导入别名、简单 Session 别名和增量 `app/services/*.py` 标题；区分 `select()`、`get()` 与 `insert/update/delete`，不会把返回标量的写语句当成查询。写操作前的查询仍属于写事务。未知 SQL 类型伴随回滚时输出 WARN，交给人工核对；传递 Session 给未知辅助函数时，不擅自断言整个函数只读。
+
+SA204 检查本函数拥有的提交边界；仅修改对象、执行 DML 或 `flush()`，但由调用方提交的辅助函数，不强制就地回滚，审查时须核对调用方事务。识别同一 Session 的异常回滚、无条件 `finally` 清理及 `begin()` 事务上下文；仅关闭 Session、仅 `begin_nested()`、回滚其他 Session、条件不保证执行的回滚或 `return/raise` 后不可达的回滚，不能替代所检查提交的异常保护。`try` 的 `else` 中提交不会被同一 `try` 的 `except` 捕获。
+
+回滚保护按调用位置解析简单 Session 别名，后续赋值不能追溯改变前面调用的对象；分支中的不确定赋值不能证明是同一 Session。已识别的 AsyncSession 必须实际 `await rollback()`，未等待的协程不算保护。提交位于 `finally` 内时，不能用同一 `finally` 中后续的回滚保护该提交；异常处理分支中的嵌套 `try/finally` 无条件回滚则可识别。向未知辅助函数传递 Session 时，位置参数与具名参数采用相同的保守判断。
+
+回滚前的日志或其他函数调用也可能抛出异常；若没有 `finally` 等保护，不能证明随后一定尝试回滚，会报 SA204。先回滚再记录日志，或用嵌套 `try/finally` 保证回滚，均可通过。这里检查的是异常路径上是否尝试了正确回滚，不保证数据库连接失效时回滚本身一定成功。
+
+这些是有限的静态路径检查，不证明完整控制流、调用链、动态 SQL、自动刷新或数据库实际效果。请求结束时是否正确关闭 Session，以及写失败是否实际回滚，仍需隔离运行验证。旧课发布范围按作者约定保持不变；检查指定的 07 节及后续笔记，不因新增规则批量改写旧课。
+
+## 版本识别与例外
+
+Pydantic 与 SQLAlchemy 的版本规则优先读取项目 `.formal-docs.json`：
+
+```json
+{
+  "python_api_versions": {
+    "pydantic": 2,
+    "sqlalchemy": 2
+  }
+}
+```
+
+每项只接受 `1`、`2` 或 `"auto"`，类型或取值错误报 ERROR。默认 `auto`：从正文的明确主版本说明及 `ConfigDict`、`field_validator`、`Mapped`、`mapped_column`、`DeclarativeBase` 等导入识别版本2。无法识别版本时，不把旧 API 擅自判为版本2错误；审查者仍须确认课程实际依赖版本。显式版本1教材或跨版本比较不能无条件套版本2规则。
+
+本页带编号规则的例外只作用于紧随的一个 Python 代码块，必须点名规则及非空原因，不支持 `ALL` 或通配符：
+
+```text
+<!-- formal-docs: python-gate-ignore rules="PY101" reason="已确认循环依赖：a 调用 b，b 又需要 a 中的类型；仅在调用点导入" -->
+```
+
+多个规则用逗号分隔。命中例外时输出带原因的 INFO，未列出的规则与下一个块继续检查；前面标记与围栏间只能有空行。旧写法、错误排查例和版本对照必须先在学员可见的文字中说明用途，不能靠隐藏标记掩盖主线问题。FastAPI 参数声明沿用 [单块旧写法对照标记](banned-phrases.md#fastapi-参数声明闸门)，不会因为豁免 PY101 就跳过 FastAPI 检查。
+
+## 通读技能后的覆盖边界
+
+| 原始材料 | 已机械化或保留人工判断的内容 |
+| --- | --- |
+| SKILL、README、禁用词与 default-rules.json | 已有标题、编码、围栏、文风、编号与配置检查保留；新增代码闸门。用户授权、是否保存、发布范围和语气效果由人工判断 |
+| Python 教程 | 上表覆盖导入、参数声明、版本 API、异常回调等明确语法。环境是否激活、依赖是否安装、logging 是否实际生效，需要环境实测；命名、分层、统一响应和业务码是课程约定，不能冒充框架强制标准 |
+| 结构与写作要点、正反例、课程笔记 | 新概念是否解释充分、分步增量能否接上、截图是否说明重点、教学顺序与前置条件，须对照课程材料人工推演，不能用“含注释”“出现某关键词”替代理解判断 |
+| 示例验证、命令验证 | 抽取工具保持只读。语法闸门不证明数据库结果、事务回滚、金额与时间序列化、空值语义、分页条件、日志或状态码正确；这些仍需按相关示例隔离实跑 |
+| 图解规则 | 围栏结构可检查；是否需要图、事实对应、箭头、字体、遮挡、Mermaid 实际版本与渲染效果需要预览核对，不凭文本特征阻断 |
+| 复审、课程复审到发布 | 读取流程文件不触发委派、执行命令、提交或发布。模型配置、独立性、运行证据与授权不能由文档静态扫描证明 |
+
+名称解析只覆盖静态导入、直接模型继承、部分参数注解、直接构造及 Session 上下文管理；不解析整个项目的运行时作用域、动态别名和自定义工厂。跨代码块导入会在同一文档内合并，不等于跨文件类型分析。行内代码、表格、未标成 Python 的围栏和原始输出不执行 Python 闸门；不能为了通过检查把应可运行的代码改成其他语言。对无法确定的情况，人工核实而不编造静态保证。

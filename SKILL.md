@@ -30,6 +30,7 @@ metadata:
 | 用户明确要求“复审”或多代理审改闭环 | [复审](references/review-loop.md)；独立触发，不参与默认写作流程 |
 | 课程复审后需要建议验证、源码同步或发布的下一步 | [课程复审到发布参考](references/course-review-to-publish.md)；按需采用，不强制执行或扩展授权 |
 | Python 环境、依赖、分层命名、logging、API 模型或增量代码 | [Python 教程](references/python-tutorials.md) |
+| Python/FastAPI/Pydantic/SQLAlchemy 官方写法的机械检查、版本识别及例外 | [Python 与框架闸门](references/python-gates.md) |
 | Redis、SQL、shell 等命令与输出 | [命令验证](references/command-validation.md) |
 | 调用顺序、数据流、分支、状态或模块图解；选择普通 Mermaid 或 SVG | [图解规则](references/diagrams.md) |
 | 文风、人称、检查器配置或替换示例 | [禁用词与配置](references/banned-phrases.md)；需要示例时读 [正反例](references/examples.md) |
@@ -49,6 +50,10 @@ python scripts/check_notes.py path/to/doc.md
 ```
 
 修复有效 ERROR；WARN、INFO 按语境判断。示例按验证参考核对，检查器参数见禁用词与配置。交付简述实质变化、验证结果与未验证项，不因交付自动进入复审。
+
+含 FastAPI 参数声明的写作、修改和审查，交付前必须对当前版本运行此命令。检查器默认对 Python 代码块中的旧式 `Query`、`Path`、`Depends` 参数声明报 ERROR，非零退出时不得宣称机械检查通过；仅审稿时报告问题，不自动修改。具体规则与有原因的单块例外见 [FastAPI 参数声明闸门](references/banned-phrases.md#fastapi-参数声明闸门)。机械闸门只覆盖明确列出的语法，不能据此宣称所有代码都符合官方规范。业务 HTTP 路由还必须通过 FA203（显式、非空的 `summary`、`description`）；请求级 Session 查询通过 SA203（不显式回滚），拥有提交边界的新增、修改、删除通过 SA204（保留数据库异常回滚或等效 `begin()` 保护）。这是作者确定的课程约定，识别范围及动态情况的人工核对见 [Python 与框架闸门](references/python-gates.md)。已发布的 07 节之前笔记不追溯修改。
+
+含 Python 代码的任务同样必须运行当前检查器。新增 PEP 8、Pydantic 2、SQLAlchemy 2、FastAPI 生命周期和异常相关闸门的规则、官方依据、版本前提及单块例外集中见 [Python 与框架闸门](references/python-gates.md)。错误示例和作者已确定的例外需要说明用途与原因，不能批量豁免主线来清空报错。
 
 只在发现有依据且可复用的新规则时提出技能改进建议，经用户确认后更新。规则保持单一归属，详细流程放 references；新增入口须说明何时读取。同步维护主副本、安装副本和维护仓库，修改规则或脚本后运行：
 
