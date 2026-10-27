@@ -49,7 +49,11 @@ metadata:
 python scripts/check_notes.py path/to/doc.md
 ```
 
+图文课程另有发布闸门：多步箭头流程不得作为 `text` / `plain` 输出块交付；需要图解时使用目标站点确实可渲染的 Mermaid 或图片，并在发布前核对实际呈现。机械检查会拦截常见文字箭头块，其他流程形式和最终渲染仍按[图解规则](references/diagrams.md)人工检查。
+
 修复有效 ERROR；WARN、INFO 按语境判断。示例按验证参考核对，检查器参数见禁用词与配置。交付简述实质变化、验证结果与未验证项，不因交付自动进入复审。
+
+实现代码的注释最低闸门为 COM201：达到 20 行有效代码且完全没有说明性注释时报 ERROR，函数用途 docstring 不能代替实现注释；纯导入、配置、原始输出除外。语言范围、计数及人工质量检查见[代码呈现与注释闸门](references/structure-template.md#代码呈现与注释闸门)。不能为通过检查随意加一句注释，仍须检查业务条件、数据来源、异常和清理路径是否讲清。
 
 含 FastAPI 参数声明的写作、修改和审查，交付前必须对当前版本运行此命令。检查器默认对 Python 代码块中的旧式 `Query`、`Path`、`Depends` 参数声明报 ERROR，非零退出时不得宣称机械检查通过；仅审稿时报告问题，不自动修改。具体规则与有原因的单块例外见 [FastAPI 参数声明闸门](references/banned-phrases.md#fastapi-参数声明闸门)。机械闸门只覆盖明确列出的语法，不能据此宣称所有代码都符合官方规范。业务 HTTP 路由还必须通过 FA203（显式、非空的 `summary`、`description`）；请求级 Session 查询通过 SA203（不显式回滚），拥有提交边界的新增、修改、删除通过 SA204（保留数据库异常回滚或等效 `begin()` 保护）。这是作者确定的课程约定，识别范围及动态情况的人工核对见 [Python 与框架闸门](references/python-gates.md)。已发布的 07 节之前笔记不追溯修改。
 

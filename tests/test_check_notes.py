@@ -26,6 +26,16 @@ class CheckNotesTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
+    def test_multiline_arrow_flow_must_be_a_rendered_diagram(self):
+        note = self.write_note("## 1. 路径\n\n```text\n原文件\n  → 提取文字\n  → 保存向量\n```\n")
+        findings = check_file(note, {}, None, self.rules)
+        self.assertTrue(any(item.level == "ERROR" and item.kind == "流程图" for item in findings))
+
+    def test_single_output_arrow_and_mermaid_are_not_flow_errors(self):
+        note = self.write_note("## 1. 路径\n\n```text\n甲 → 乙\n```\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")
+        findings = check_file(note, {}, None, self.rules)
+        self.assertFalse(any(item.kind == "流程图" for item in findings))
+
     def test_scans_markdown_fences_but_skips_code_fences(self):
         note = self.write_note(
             "## 1. 标题\n"

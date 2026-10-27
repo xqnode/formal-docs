@@ -33,10 +33,12 @@ formal-docs/
     course-review-to-publish.md    # 课程复审到发布的可选参考，不自动执行
   scripts/
     check_notes.py                # 自检脚本
+    code_comments.py              # 大段实现代码的注释最低闸门 COM201
     python_gates.py               # Python 与框架静态闸门，不执行示例
     extract_blocks.py             # 只读抽取命令与输出，不执行
   tests/
     test_check_notes.py           # 回归测试
+    test_code_comments.py         # 注释闸门、字符串与配置例外回归
     test_extract_blocks.py        # 抽取工具回归测试
     test_fastapi_annotations.py   # FastAPI 参数声明闸门回归
     test_python_gates.py          # 官方 API、导入与异常闸门回归
@@ -78,6 +80,10 @@ python scripts/check_notes.py docs/note.md
 ```
 
 输出按 `ERROR / WARN / INFO` 分级并带行号，有 ERROR 时退出码为 1。
+
+COM201 拦截达到 20 行有效代码且完全没有说明性注释的实现围栏；纯导入、配置和原始输出除外，函数用途 docstring 不能代替实现注释。当前支持语言、计数与覆盖边界见[代码呈现与注释闸门](references/structure-template.md#代码呈现与注释闸门)。机械通过后仍须人工判断业务分支、数据来源和异常处理是否解释充分。
+
+图文课程的多步流程必须使用目标站点能渲染的图解。检查器对纯文本围栏中两行以上的 `→` 流程报 ERROR；发布前还须人工核对单行或列表式流程，并确认 Mermaid 或图片在目标站点实际显示。
 
 FastAPI 教程默认启用参数声明闸门：Python 围栏中的旧式 `Query`、`Path`、`Depends` 参数默认值报 ERROR，要求采用 `Annotated`。当前版本写作、修改与审查交付前必须运行检查；规则、单块例外与覆盖边界见 [FastAPI 参数声明闸门](references/banned-phrases.md#fastapi-参数声明闸门)。
 

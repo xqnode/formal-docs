@@ -22,8 +22,10 @@ import textwrap
 from pathlib import Path
 
 if __package__:
+    from .code_comments import check_code_comments
     from .python_gates import check_python_practices
 else:
+    from code_comments import check_code_comments
     from python_gates import check_python_practices
 
 # ---- 规则与 Markdown 结构 ---------------------------------------------------
@@ -384,6 +386,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
     findings.extend(check_fastapi_annotations(lines))
+    findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
     for option in ("check_link_labels", "check_troubleshooting_identifiers"):
         if option in cfg and not isinstance(cfg[option], bool):
@@ -466,6 +469,8 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     heading_sub = 0
 
     scan_text_fence = False
+    flow_fence_line = 0
+    flow_arrow_lines = 0
     prose_languages = {lang.lower() for lang in rules.get("prose_fence_languages", [])}
     blank_run = 0
     quote_styles: dict[str, list[int]] = {"straight": [], "curly": [], "corner": []}
@@ -519,13 +524,20 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
             continue
         if kind == "open":
             scan_text_fence = info in prose_languages
+            flow_fence_line = i if info in {"text", "plain", "plaintext"} else 0
+            flow_arrow_lines = 0
             if not info:
                 findings.append(Finding("INFO", i, "代码围栏", "未标注语言；代码片段可补充语言，纯文本示意可标注 text"))
             continue
         if kind == "close":
+            if flow_fence_line and flow_arrow_lines >= 2:
+                findings.append(Finding("ERROR", flow_fence_line, "流程图", "文字箭头流程显示为输出块；改用经目标站点验证能渲染的 Mermaid 或图片图解"))
+            flow_fence_line, flow_arrow_lines = 0, 0
             scan_text_fence, blank_run = False, 0
             continue
         if kind == "body":
+            if flow_fence_line and "→" in line:
+                flow_arrow_lines += 1
             if scan_text_fence and line.strip():
                 scan_prose(line, i, in_text_fence=True)
             continue
