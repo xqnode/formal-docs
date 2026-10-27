@@ -76,7 +76,7 @@ class APITransactionGateTests(unittest.TestCase):
 
     def test_write_that_first_queries_keeps_rollback(self):
         code = 'def get_and_update(db: Session):\n    try:\n        product = db.get(Product, 1)\n        product.stock = 0\n        db.commit()\n    except SQLAlchemyError:\n        db.rollback()\n        raise'
-        self.assertEqual(self.session(code), [])
+        self.assertEqual(self.rules(self.session(code)), [])
         self.assertEqual(self.rules(self.session(code.replace('        db.rollback()\n', ''))), ['SA204'])
 
     def test_unprotected_commit_and_wrong_session_fail(self):

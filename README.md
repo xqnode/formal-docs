@@ -44,6 +44,7 @@ formal-docs/
     test_python_gates.py          # 官方 API、导入与异常闸门回归
     test_api_transaction_gates.py # 接口说明与读写事务闸门回归
     test_error_layer_gates.py     # API 与非 API 业务错误分层闸门回归
+    test_concurrency_security_gates.py # 并发和动态 SQL 风险提示回归
 ```
 
 ## 安装
@@ -92,6 +93,8 @@ Python 代码还检查 PEP 8 导入、裸 except、Pydantic 2 旧 API/配置、S
 课程约定同时启用 FA203（业务路由显式填写非空 `summary`、`description`）、SA203（只读查询不显式回滚）、SA204（拥有提交边界的写操作保留异常回滚）。识别自动回滚的 `begin()` 上下文；动态说明或无法判断的 SQL 需人工核对。细则见上述闸门文档。
 
 统一响应项目还启用 ERR202：API 层直接判断的失败使用 `raise HTTPException`，Service 等非 API 业务层使用 `BusinessError`，由统一异常处理器生成错误响应并设置真实 HTTP 状态码；不能只返回带错误 code 的普通响应模型。
+
+涉及共享状态、数据库写入、外部输入、凭据或权限的教程，交付前必查 [并发与安全边界](references/concurrency-security.md)。CON201 提示先读后写候选，SEC201 提示动态 SQL；二者仅 WARN，不自动判定漏洞或证明安全。人工核对实际保护、失败响应、教学限制和验证证据后，可以保留有依据的风险提示。
 
 常用参数：
 

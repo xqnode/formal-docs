@@ -27,6 +27,7 @@ metadata:
 | 新写、续写；教学结构、讲解深度、代码呈现与注释 | [结构与写作要点](references/structure-template.md) |
 | 系列实战笔记、操作自足性、运行排错、人工截图 | [课程笔记约定](references/course-notes.md)；只读相关小节 |
 | 示例运行、增量代码与前后文核对 | [示例验证](references/example-validation.md)；只查相关项目 |
+| 涉及共享状态、数据库写入、外部输入、凭据或权限的教程 | [并发与安全边界](references/concurrency-security.md)；检查实际保护、失败行为、教学简化和验证证据 |
 | 用户明确要求“复审”或多代理审改闭环 | [复审](references/review-loop.md)；独立触发，不参与默认写作流程 |
 | 课程复审后需要建议验证、源码同步或发布的下一步 | [课程复审到发布参考](references/course-review-to-publish.md)；按需采用，不强制执行或扩展授权 |
 | Python 环境、依赖、分层命名、logging、API 模型或增量代码 | [Python 教程](references/python-tutorials.md) |
@@ -52,6 +53,8 @@ python scripts/check_notes.py path/to/doc.md
 图文课程另有发布闸门：多步箭头流程不得作为 `text` / `plain` 输出块交付；需要图解时使用目标站点确实可渲染的 Mermaid 或图片，并在发布前核对实际呈现。机械检查会拦截常见文字箭头块，其他流程形式和最终渲染仍按[图解规则](references/diagrams.md)人工检查。
 
 修复有效 ERROR；WARN、INFO 按语境判断。示例按验证参考核对，检查器参数见禁用词与配置。交付简述实质变化、验证结果与未验证项，不因交付自动进入复审。
+
+涉及并发或安全边界的示例，交付前必须按相关参考逐项核对。CON201（先读后写）和 SEC201（动态 SQL）仅定位人工复核候选，检查器通过、出现事务/锁或正文补了关键词都不能替代审查。必要保护和关键限制尚未落实时不宣称交付检查完成；不为满足规则擅自扩展课程范围或给已发布旧课批量加例外。
 
 实现代码的注释最低闸门为 COM201：达到 20 行有效代码且完全没有说明性注释时报 ERROR，函数用途 docstring 不能代替实现注释；纯导入、配置、原始输出除外。语言范围、计数及人工质量检查见[代码呈现与注释闸门](references/structure-template.md#代码呈现与注释闸门)。不能为通过检查随意加一句注释，仍须检查业务条件、数据来源、异常和清理路径是否讲清。
 

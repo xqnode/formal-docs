@@ -27,6 +27,16 @@
 | LOG201 | 已注册的同步异常回调中，已知 logger 在 `except` 上下文外使用 `exception()`，却没有显式传入异常实例 | [Python logging 异常信息](https://docs.python.org/3/library/logging.html#logging.Logger.exception)及本技能的跨线程处理器约定；`exc_info=True` 仍依赖当前上下文，使用 `exc_info=exc`；正常 `except` 内日志不报错 |
 | ERR201 | 已注册的未知异常或 SQLAlchemyError 处理器，在返回表达式中直接包含 `str(exc)` / `repr(exc)` | 本技能的服务端错误公开范围约定；返回安全提示，原始信息写日志。明确的 BusinessError 提示不按未知故障处理 |
 | ERR202 | 已采用统一响应或 BusinessError 的项目，非 API 业务层直接抛 HTTPException、API 层直接抛 BusinessError，或业务函数直接返回统一模型的错误响应 | 作者确定的分层约定；API 层直接判断的失败用 `raise HTTPException(status_code=..., detail=...)`，Service 等非 API 业务层用 `raise BusinessError(...)`；全局处理器生成统一错误响应。只返回 `Response(code=404, ...)` 不会自动设置 HTTP404 |
+| CON201（WARN） | 已识别的同一 SQLAlchemy Session 内，查询调用在可见写操作之前出现 | 人工复核候选；核对并发窗口、数据约束、冲突反馈及教学限制，不自动判错。事务、锁、版本号或文字说明不会自动消除提示 |
+| SEC201（WARN） | 已识别的 SQLAlchemy `text()` 收到无法静态确认的 SQL 字符串 | 人工核对绑定参数、输入来源和动态标识符限制；提示不等于已经证实 SQL 注入，常量 SQL 的绑定参数写法不提示 |
+
+## 并发与安全风险提示的边界
+
+CON201 根据 Session/AsyncSession 的类型证据及简单别名，检查函数内的先读后写顺序，不按函数名或“并发”关键词猜测。读取包括 `get/query` 和已识别 SELECT 的 `execute/scalar/scalars`；写入包括 `add/delete/merge` 等、DML 执行、显式 flush，以及对直接查询赋值所得变量的属性赋值或 `setattr()`。只读、纯新增、仅查询后 commit、写完再读和不同 Session 不据此提示。简单嵌套调用按参数先求值、外层后调用的顺序分析，查询结果明确重绑为普通对象后不当作 ORM 写入。它不证明读写针对同一条记录，也不验证不同分支是否会同时走到；反过来，嵌套辅助函数、动态对象别名、循环解包、条件更新和跨文件事务可能超出识别范围。未提示不能当作已验证安全。
+
+SEC201 检查已识别的 `sqlalchemy.text()` 及导入别名；包含插值的 f-string、拼接、格式化、动态或来源不明的 SQL 变量会提示。可直接确认的字符串、纯常量拼接和同块简单常量赋值可通过；未知分支赋值保留提示。`text("SELECT ... WHERE name = :name")` 后另传参数的写法不提示；动态构造 SQL 后再调用 `bindparams()` 不会自动消除提示。动态表名或列名即使实际受允许列表保护，仍需人工核对。按模块调用位置及函数、闭包参数作用域处理同名 helper 遮蔽；模块后续赋值不会抹去此前调用，赋值右侧求值时也不会提前遮蔽。明确被遮蔽的 helper 不当作已知 SQLAlchemy 调用；跨代码块常量、动态工厂、其他数据库驱动及完整输入污染分析不在覆盖范围内。
+
+两项提示都使用 WARN，单独命中时退出码仍为0；现有 ERROR 的退出行为不变。交付前仍须完成 [并发与安全边界审查](concurrency-security.md)，不以出现锁、事务、版本字段、说明段落或机械检查通过作为安全证明。已核对并讲清的风险允许保留 WARN，不自动改正文或追加豁免。
 
 ## 业务错误的分层检查
 

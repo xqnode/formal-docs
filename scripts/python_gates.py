@@ -24,6 +24,8 @@ RULES = {
     "LOG201": "异常处理器日志",
     "ERR201": "原始异常响应",
     "ERR202": "业务错误分层",
+    "CON201": "先读后写并发复核",
+    "SEC201": "动态SQL复核",
 }
 
 
@@ -388,6 +390,18 @@ def check_python_practices(lines, scanner, config):
                     if command[0].upper() in {"INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "ALTER", "DROP"}: return "write"
             return "unknown"
 
+        def sql_kind_at(expr, before, seen=frozenset()):
+            # Risk detection follows simple statement rebinding at the actual call site.
+            if isinstance(expr, ast.Name):
+                position = (expr.id, before.lineno, before.col_offset)
+                preceding = [node for node in assignments.get(expr.id, [])
+                             if (node.lineno, node.col_offset) < (before.lineno, before.col_offset)]
+                if position in seen or not preceding:
+                    return "unknown"
+                latest = max(preceding, key=lambda node: (node.lineno, node.col_offset))
+                return sql_kind_at(latest.value, latest, seen | {position}) if same_region(latest, before) else "unknown"
+            return sql_kind(expr)
+
         calls = [node for node in nodes if session_call(node)]
         groups = {}
         for call in calls:
@@ -493,16 +507,53 @@ def check_python_practices(lines, scanner, config):
         for key, operations in groups.items():
             read, write, unknown = False, False, False
             commits, rollbacks = [], []
+            read_calls, mutation_nodes = [], []
             for call in operations:
                 method = call.func.attr
-                if method in {"get", "query"}: read = True
-                if method in writes: write = True
+                if method in {"get", "query"}:
+                    read = True
+                    read_calls.append(call)
+                if method in writes:
+                    write = True
+                    mutation_nodes.append(call)
                 if method in {"execute", "scalar", "scalars"}:
-                    kind = sql_kind(call.args[0]) if call.args else "unknown"
+                    statement = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == "statement"), None)
+                    kind = sql_kind(statement)
                     read |= kind == "read"; write |= kind == "write"; unknown |= kind == "unknown"
+                    risk_kind = sql_kind_at(statement, call)
+                    if risk_kind == "read": read_calls.append(call)
+                    if risk_kind == "write": mutation_nodes.append(call)
                 if method in {"commit", "flush", "begin", "begin_nested"}: write = True
+                if method == "flush": mutation_nodes.append(call)
                 if method == "commit": commits.append(call)
                 if method == "rollback": rollbacks.append(call)
+            # ORM writes can be ordinary attribute assignments rather than Session.add().
+            def loaded_object(expr, before, seen=frozenset()):
+                name = name_of(expr)
+                position = (name, before.lineno, before.col_offset)
+                preceding = [assignment for assignment in assignments.get(name, [])
+                             if (assignment.lineno, assignment.col_offset) < (before.lineno, before.col_offset)]
+                if position in seen or not preceding:
+                    return False
+                latest = max(preceding, key=lambda item: (item.lineno, item.col_offset))
+                if isinstance(latest.value, ast.Name):
+                    return loaded_object(latest.value, latest, seen | {position})
+                return any(part in read_calls for part in ast.walk(latest.value))
+
+            for node in nodes:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, (ast.AnnAssign, ast.AugAssign)) else []
+                if any(isinstance(target, ast.Attribute) and loaded_object(target.value, node) for target in targets):
+                    mutation_nodes.append(node)
+                elif (isinstance(node, ast.Call) and name_of(node.func) == "setattr" and node.args
+                      and isinstance(node.args[0], ast.Name) and loaded_object(node.args[0], node)):
+                    mutation_nodes.append(node)
+            earlier_reads = [call for call in read_calls if any(
+                (call.end_lineno, call.end_col_offset) <= (mutation.end_lineno, mutation.end_col_offset)
+                and call is not mutation for mutation in mutation_nodes
+            )]
+            if earlier_reads:
+                emit("CON201", min(earlier_reads, key=lambda call: (call.lineno, call.col_offset)),
+                     "同一 Session 中发现先读后写候选；核对并发窗口、数据库约束、冲突响应及教程边界说明。事务、锁或版本号的出现不能自动证明已解决并发", "WARN")
             # Legacy Query.update/delete may write even though Session.query is a read entry point.
             write |= any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"update", "delete"} and isinstance(node.func.value, ast.Call)
                          and any(session_call(inner) and inner.func.attr == "query" and session_key(inner.func.value) == key for inner in ast.walk(node.func.value)) for node in nodes)
@@ -557,6 +608,66 @@ def check_python_practices(lines, scanner, config):
                     return "api"
                 return "business" if block["path"].startswith("app/") else None
 
+            def check_sql_text(call):
+                if canonical(call.func) != "sqlalchemy.text":
+                    return
+                function = ancestor(call, (ast.FunctionDef, ast.AsyncFunctionDef))
+                root = name_of(call.func).split(".")[0]
+                parameters = function.args.posonlyargs + function.args.args + function.args.kwonlyargs if function else []
+                scope_function = function
+                while scope_function is not None:
+                    local = list(local_nodes(scope_function))
+                    if any(isinstance(node, ast.Global) and root in node.names for node in local):
+                        break
+                    args = scope_function.args.posonlyargs + scope_function.args.args + scope_function.args.kwonlyargs
+                    if any(arg.arg == root for arg in args) or any(
+                        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == root
+                        or isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
+                            isinstance(target, ast.Name) and target.id == root
+                            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])) for node in local
+                    ):
+                        return
+                    scope_function = ancestor(scope_function, (ast.FunctionDef, ast.AsyncFunctionDef))
+                module_nodes = [node for node in ast.walk(tree)
+                                if ancestor(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)) is None]
+                if any((node.end_lineno, node.end_col_offset) <= (call.lineno, call.col_offset) and (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == root
+                    or isinstance(node, (ast.Assign, ast.AnnAssign)) and any(
+                        isinstance(target, ast.Name) and target.id == root
+                        for target in (node.targets if isinstance(node, ast.Assign) else [node.target]))
+                ) for node in module_nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Assign, ast.AnnAssign))):
+                    return  # Module assignments take effect after the RHS, not before it.
+                candidates = (list(local_nodes(function)) if function else []) + module_nodes
+
+                def literal_sql(expr, before, seen=frozenset()):
+                    if isinstance(expr, ast.Constant):
+                        return isinstance(expr.value, str)
+                    if isinstance(expr, ast.JoinedStr):
+                        return not any(isinstance(part, ast.FormattedValue) for part in expr.values)
+                    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+                        return literal_sql(expr.left, before, seen) and literal_sql(expr.right, before, seen)
+                    if isinstance(expr, ast.Name):
+                        position = (expr.id, before.lineno, before.col_offset)
+                        if position in seen or any(arg.arg == expr.id for arg in parameters):
+                            return False
+                        assignments = [node for node in candidates if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+                                       and any(isinstance(target, ast.Name) and target.id == expr.id
+                                               for target in (node.targets if isinstance(node, ast.Assign) else [node.target]))
+                                       and (node.lineno, node.col_offset) < (before.lineno, before.col_offset)]
+                        if not assignments:
+                            return False
+                        latest = max(assignments, key=lambda node: (node.lineno, node.col_offset))
+                        # Branch assignments are uncertain; do not certify them as a safe constant.
+                        parent = parents.get(latest)
+                        if isinstance(latest, ast.AugAssign) or parent not in {tree, function}:
+                            return False
+                        return literal_sql(latest.value, latest, seen | {position})
+                    return False
+
+                sql = call.args[0] if call.args else next((kw.value for kw in call.keywords if kw.arg == "text"), None)
+                if sql is not None and not literal_sql(sql, call):
+                    emit("SEC201", call, "SQLAlchemy text() 使用非静态 SQL；核对外部输入是否通过绑定参数传值，动态表名/列名是否限制为可信允许列表。此提示不等于已证实 SQL 注入", "WARN")
+
             executable = False
             for node in tree.body:
                 if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -569,6 +680,8 @@ def check_python_practices(lines, scanner, config):
                     if not dunder:
                         executable = True
             for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    check_sql_text(node)
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     for decorator in node.decorator_list:
                         if route_call(decorator, block): check_metadata(decorator, emit)
