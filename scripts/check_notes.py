@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""formal-docs 自检：编码、配置规则、人称、标题编号、围栏、空行、引号、行尾空白。
+"""formal-docs 自检：机械规则、阅读负担候选与默认交付闸门。
 
 用法：
     python check_notes.py path/to/doc.md [more.md ...]
     python check_notes.py doc.md --config .formal-docs.json
     python check_notes.py doc.md --space        # 强制开启中英文空格检查
     python check_notes.py doc.md --no-space     # 强制关闭配置中的空格检查
+    python check_notes.py doc.md --scan-only --reading-report reading.json
+    python check_notes.py doc.md --reading-review reading.json
 
 按 ERROR / WARN / INFO 分级输出并带行号；存在 ERROR 时退出码为 1。
-只做机械可查项；markdown/md 围栏扫描文风，原始输出和代码围栏跳过文风。语气、密钥、路径/链接有效性与内容自足性仍需人工判断。
+阅读候选与开头默认需复核，否则退出码为 1；--scan-only 仅诊断，不表示交付通过。
+markdown/md 围栏扫描文风，原始输出和代码围栏跳过文风。阅读负担只是启发式候选；语义、图解是否有效、路径/链接与内容自足性仍需人工判断。
 """
 
 from __future__ import annotations
@@ -23,10 +26,14 @@ from pathlib import Path
 
 if __package__:
     from .code_comments import check_code_comments
+    from .evidence_framing import check_evidence_framing
     from .python_gates import check_python_practices
+    from .reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
 else:
     from code_comments import check_code_comments
+    from evidence_framing import check_evidence_framing
     from python_gates import check_python_practices
+    from reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
 
 # ---- 规则与 Markdown 结构 ---------------------------------------------------
 
@@ -388,6 +395,10 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(check_fastapi_annotations(lines))
     findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
+    findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
+    findings.extend(Finding("WARN", c["line"], "阅读负担",
+                            f'{c["rule"]} {c["reason"]} id={c["id"]}')
+                    for c in analyze_reading(text, markdown_lines, cfg)["candidates"])
     for option in ("check_link_labels", "check_troubleshooting_identifiers"):
         if option in cfg and not isinstance(cfg[option], bool):
             findings.append(Finding("WARN", 0, "配置", f"{option} 必须是布尔值；该提示已忽略"))
@@ -593,6 +604,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="formal-docs 文档自检")
     ap.add_argument("files", nargs="+", help="待检查的 Markdown 文件")
     ap.add_argument("--config", help="项目配置 .formal-docs.json 路径")
+    ap.add_argument("--scan-only", action="store_true", help="仅扫描并报告候选，不执行阅读交付闸门；不得据此宣称交付通过")
+    ap.add_argument("--reading-report", help="生成阅读候选及开头待复核 JSON（仅创建新文件，不覆盖既有记录）")
+    ap.add_argument("--reading-review", help="使用与当前文稿匹配的阅读候选及开头复核 JSON 执行默认交付闸门")
     ap.add_argument("--person-style", choices=("neutral", "instructional", "preserve"),
                     help="人称检查策略；覆盖项目配置")
     space_group = ap.add_mutually_exclusive_group()
@@ -600,6 +614,21 @@ def main() -> int:
     space_group.add_argument("--no-space", dest="space", action="store_false", help="强制关闭中英文空格检查")
     ap.set_defaults(space=None)
     args = ap.parse_args()
+    if args.scan_only and args.reading_review:
+        ap.error("--scan-only 不执行交付闸门，不能同时使用 --reading-review")
+    if args.reading_report and args.reading_review:
+        ap.error("生成报告与校验复核记录请分开运行，避免覆盖或混淆")
+    review = None
+    if args.reading_review:
+        try:
+            review = json.loads(Path(args.reading_review).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            print(f"[error] 阅读复核记录读取失败：{exc}", file=sys.stderr)
+            return 1
+        if not isinstance(review, dict):
+            print("[error] 阅读复核记录根节点必须是对象", file=sys.stderr)
+            return 1
+    documents = []
 
     order = {"ERROR": 0, "WARN": 1, "INFO": 2}
     total: dict[str, int] = {"ERROR": 0, "WARN": 0, "INFO": 0}
@@ -610,15 +639,21 @@ def main() -> int:
         print(f"[error] 默认规则文件读取失败：{exc}", file=sys.stderr)
         return 1
 
+    seen_paths = set()
     for f in args.files:
         p = Path(f)
         if p.is_dir():
             targets = sorted(p.rglob("*.md"))
             if not targets:
-                print(f"[warn] 目录下没有 Markdown 文件：{p}", file=sys.stderr)
+                print(f"[error] 目录下没有 Markdown 文件，未执行检查：{p}", file=sys.stderr)
+                total["ERROR"] += 1
         else:
             targets = [p]
         for p in targets:
+            resolved = p.resolve()
+            if resolved in seen_paths:
+                continue
+            seen_paths.add(resolved)
             if not p.is_file():
                 print(f"[error] 文件不存在：{p}", file=sys.stderr)
                 total["ERROR"] += 1
@@ -626,6 +661,12 @@ def main() -> int:
             try:
                 cfg = load_config(args.config, p)
                 findings = check_file(p, cfg, args.space, rules, person_style=args.person_style)
+                text = p.read_text(encoding="utf-8-sig")
+                document = document_report(p, text, markdown_lines, cfg)
+                documents.append(document)
+                if not args.scan_only:
+                    findings.extend(Finding("ERROR", 0, "阅读交付闸门", error)
+                                    for error in review_errors(document, review, text))
             except OSError as exc:
                 findings = [Finding("ERROR", 0, "读取", f"无法读取文件：{exc}")]
             except ValueError as exc:
@@ -639,6 +680,19 @@ def main() -> int:
                 loc = f"L{x.line:<4}" if x.line else "     "
                 print(f"  {x.level:<5} {loc} [{x.kind}] {x.detail}")
 
+    if args.reading_report:
+        try:
+            with Path(args.reading_report).open("x", encoding="utf-8") as report_file:
+                json.dump(report_template(documents), report_file, ensure_ascii=False, indent=2)
+                report_file.write("\n")
+            print(f"阅读与开头复核报告已生成：{args.reading_report}；review 初始为 pending，不代表通过")
+        except OSError as exc:
+            print(f"[error] 阅读报告创建失败（不覆盖已有文件）：{exc}", file=sys.stderr)
+            total["ERROR"] += 1
+    if args.scan_only:
+        print("仅扫描模式：未执行阅读交付闸门；退出码 0 不表示交付已通过。")
+    else:
+        print("已执行阅读交付闸门；通过仅表示阅读候选与开头复核记录完备，不保证教学判断正确或已发布。")
     print(f"\n合计：ERROR {total['ERROR']} / WARN {total['WARN']} / INFO {total['INFO']}")
     return 1 if total["ERROR"] else 0
 

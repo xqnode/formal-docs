@@ -14,6 +14,12 @@
 
 本技能把这些整理成一套可复用的规则，并提供脚本机械校验。
 
+## 新手课程的教学推导
+
+新手课程先让读者迅速找到本节为何值得学、学什么和能做到什么，用适度强调与分段突出重点，再给本节实际能得到的输入与输出，带读者演练一次数据处理，再推导步骤、图、字段和数据结构，最后进入代码与运行。不能只给现成方案、字段译名或“模块化、扩展性”等抽象理由。[教学推导参考](references/beginner-reasoning.md)提供流程、图、字段、结构及空泛解释的正反例，写作和整篇审查时必读。
+
+完整新手课程除原有检查外，还执行 `python scripts/check_teaching.py note.md --scan-only --report teaching-review.json` 生成待复核项，填写后用 `--review teaching-review.json` 校验。每篇核对学习目的、重点扫读、已有基础、具体输入输出、过程演练及设计承接；Mermaid 图和明确的 Python 数据结构另列复核项。图和结构允许引用先前小节的推导，并要求说明与当前对象的具体关联，避免重复正文。理由与完整原句必须对应当前文稿，空记录、待处理项和过期记录不能通过。它约束复核流程，不自动判定教学正确，不依靠“因为/所以”等关键词放行。局部文字修改只核对受影响维度，不要求重做整篇。
+
 ## 组成
 
 ```
@@ -33,11 +39,16 @@ formal-docs/
     course-review-to-publish.md    # 课程复审到发布的可选参考，不自动执行
   scripts/
     check_notes.py                # 自检脚本
+    reading_burden.py             # 阅读候选、开头复核与默认交付闸门
     code_comments.py              # 大段实现代码的注释最低闸门 COM201
+    evidence_framing.py           # 开头证据边界的保守 WARN，不验证来源真实性
     python_gates.py               # Python 与框架静态闸门，不执行示例
     extract_blocks.py             # 只读抽取命令与输出，不执行
   tests/
     test_check_notes.py           # 回归测试
+    test_reading_burden.py        # 候选边界、复核失效与默认交付闸门回归
+    test_opening_review.py        # 开头证据、空泛理由、灵活入口与失效记录回归
+    test_evidence_framing.py      # 假设/来源首述、后置声明、确定措辞及误报边界
     test_code_comments.py         # 注释闸门、字符串与配置例外回归
     test_extract_blocks.py        # 抽取工具回归测试
     test_fastapi_annotations.py   # FastAPI 参数声明闸门回归
@@ -81,6 +92,8 @@ python scripts/check_notes.py docs/note.md
 ```
 
 输出按 `ERROR / WARN / INFO` 分级并带行号，有 ERROR 时退出码为 1。
+
+命令默认执行[阅读负担与交付闸门](references/reading-burden.md)：有正文时须记录开头的读者入口、概念前置和正文承接，不强制故事、反问或固定结构。连续解释、长记录、状态变化和数值比较只产生阅读候选，不按字数或图数判错；开头或候选未复核、理由空泛或记录过期则以 ERROR 阻止通过。`--scan-only --reading-report reading-review.json` 生成同一份待复核报告，`--reading-review reading-review.json` 校验具体理由与原句；扫描模式退出码 0 不表示交付通过。详见该参考的范围、记录格式与灵敏度说明。
 
 COM201 拦截达到 20 行有效代码且完全没有说明性注释的实现围栏；纯导入、配置和原始输出除外，函数用途 docstring 不能代替实现注释。当前支持语言、计数与覆盖边界见[代码呈现与注释闸门](references/structure-template.md#代码呈现与注释闸门)。机械通过后仍须人工判断业务分支、数据来源和异常处理是否解释充分。
 

@@ -206,7 +206,8 @@ class CheckNotesTests(unittest.TestCase):
         (self.root / ".formal-docs.json").write_text(
             json.dumps({"person_style": "neutral"}), encoding="utf-8",
         )
-        command = [sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(note)]
+        # This test isolates person-style diagnostics, not delivery acceptance.
+        command = [sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(note), "--scan-only"]
         default = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=10)
         override = subprocess.run(command + ["--person-style", "instructional"],
                                   capture_output=True, text=True, encoding="utf-8", timeout=10)
