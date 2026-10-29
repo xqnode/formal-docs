@@ -50,7 +50,7 @@ class TeachingReasoningTests(unittest.TestCase):
         saved = copy.deepcopy(self.current)
         evidence = {"learning_purpose": 3, "scanability": 3, "prior_knowledge": 3, "input_output": 5, "walkthrough": 7,
                     "design_bridge": 9, "purpose": 5, "steps_and_edges": 9,
-                    "field_need": 18, "structure_choice": 20}
+                    "field_need": 18, "structure_choice": 20, "naming_readability": 18, "naming_semantics": 18}
         for item in saved["items"]:
             item["review"]["status"] = "reviewed"
             for key, judgment in item["review"].items():
@@ -126,6 +126,41 @@ class TeachingReasoningTests(unittest.TestCase):
             saved = self.accepted()
             del saved["items"][0]["review"][key]
             self.assertTrue(review_errors(self.current, saved, self.text))
+
+    def test_naming_review_is_required_even_without_long_names(self):
+        saved = self.accepted()
+        del saved["items"][0]["review"]["naming_readability"]
+        self.assertTrue(any("naming_readability" in error for error in review_errors(self.current, saved, self.text)))
+
+    def test_semantic_naming_review_is_required_even_without_candidates(self):
+        self.assertEqual(self.current["naming_candidates"], [])
+        saved = self.accepted()
+        del saved["items"][0]["review"]["naming_semantics"]
+        self.assertTrue(any("naming_semantics" in error for error in review_errors(self.current, saved, self.text)))
+
+    def test_repeated_long_own_name_is_only_a_candidate(self):
+        text = TEXT.replace("direction", "responsibilities") + "\n`responsibilities` 是职责列表，后续读取 `responsibilities`。\n"
+        self.path.write_text(text, encoding="utf-8")
+        current, _ = analyze(self.path)
+        self.assertEqual([item["name"] for item in current["naming_candidates"]], ["responsibilities"])
+        self.assertEqual(current["naming_candidates"][0]["rule"], "NAM101")
+
+    def test_external_calls_and_output_do_not_nominate_names(self):
+        text = TEXT + '\n```python\nmodel.with_structured_output()\nmodel.with_structured_output()\nmodel.with_structured_output()\nmodel.with_structured_output()\n```\n```text\nresponsibilities responsibilities responsibilities responsibilities\n```\n'
+        self.path.write_text(text, encoding="utf-8")
+        current, _ = analyze(self.path)
+        self.assertEqual(current["naming_candidates"], [])
+
+    def test_short_own_names_do_not_hide_the_manual_review(self):
+        self.path.write_text(TEXT.replace("direction", "duties"), encoding="utf-8")
+        current, _ = analyze(self.path)
+        self.assertEqual(current["naming_candidates"], [])
+        self.assertIn("naming_readability", current["items"][0]["review"])
+
+    def test_cannot_remove_naming_candidates(self):
+        saved = self.accepted()
+        del saved["naming_candidates"]
+        self.assertTrue(any("TDG008" in error for error in review_errors(self.current, saved, self.text)))
 
     def test_previous_section_can_justify_later_complete_code(self):
         self.path.write_text(TEXT + '\n## 3. 完整实现\n\n```python3\nclass State(TypedDict):\n    direction: str\n```\n', encoding="utf-8")

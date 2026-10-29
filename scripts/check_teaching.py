@@ -15,12 +15,42 @@ else:
     from check_notes import markdown_lines
     from reading_burden import complete_evidence, digest, generic_judgment, normalized_source, sections_from
 
-VERSION = "beginner-reasoning/2"
+VERSION = "beginner-reasoning/4"
 DIMENSIONS = {
-    "lesson": ("learning_purpose", "scanability", "prior_knowledge", "input_output", "walkthrough", "design_bridge"),
+    "lesson": ("learning_purpose", "scanability", "prior_knowledge", "input_output", "walkthrough", "design_bridge", "naming_readability", "naming_semantics"),
     "diagram": ("purpose", "steps_and_edges"),
     "schema": ("field_need", "structure_choice"),
 }
+
+
+def naming_candidates(text, sections):
+    """Only author-defined Python names; thresholds nominate, never require a rename."""
+    defined = {}
+    for section in sections:
+        for block in section.blocks:
+            if block.kind != "code" or block.language.lower() not in {"python", "py", "python3"}:
+                continue
+            try:
+                tree = ast.parse(block.text)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                name = None
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    name = node.name
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    name = node.id
+                elif isinstance(node, ast.arg):
+                    name = node.arg
+                if name and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+                    defined.setdefault(name, block.start)
+    candidates = []
+    for name, line in sorted(defined.items()):
+        count = len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text))
+        if len(name) >= 12 and count >= 4:
+            candidates.append({"rule": "NAM101", "name": name, "line": line,
+                               "characters": len(name), "occurrences": count})
+    return candidates
 
 
 def schema_names(code):
@@ -71,7 +101,8 @@ def analyze(path):
         if schemas:
             add("schema", section.start, section.end, section.title + "：" + ", ".join(schemas))
     return {"detector": VERSION, "path": str(path.resolve()),
-            "source_sha256": digest(text), "items": items}, text
+            "source_sha256": digest(text), "items": items,
+            "naming_candidates": naming_candidates(text, sections)}, text
 
 
 def review_errors(current, saved, text):
@@ -79,6 +110,8 @@ def review_errors(current, saved, text):
         return ["TDG001 缺少当前检测器版本的教学复核记录"]
     if any(saved.get(key) != current[key] for key in ("path", "source_sha256")):
         return ["TDG002 文稿或路径已变化，请重新扫描并复核"]
+    if saved.get("naming_candidates") != current["naming_candidates"]:
+        return ["TDG008 高频名称候选被删除或改动，请使用当前报告复核"]
     records = saved.get("items")
     if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
         return ["TDG003 复核项必须为对象数组"]
@@ -121,6 +154,8 @@ def main():
         parser.error("扫描模式不能验证复核记录")
     try:
         current, text = analyze(args.file)
+        for candidate in current["naming_candidates"]:
+            print(f"NAM101 L{candidate['line']} `{candidate['name']}`：{candidate['characters']}字符，出现{candidate['occurrences']}次；辅助提示：人工复核所有名称是否易懂、符合实际作用，再考虑是否缩短；不按长度自动判错")
         if args.report:
             with args.report.open("x", encoding="utf-8") as output:
                 json.dump(current, output, ensure_ascii=False, indent=2)
