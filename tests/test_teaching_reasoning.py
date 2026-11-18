@@ -11,7 +11,7 @@ from scripts.check_teaching import analyze, review_errors, schema_names
 
 TEXT = '''## 1. 目标与过程
 
-**本节目标：在前篇已学字典的基础上，将一步处理扩展为多步交接，能解释前一步的方向怎样交给汇总步骤。**
+**本节目标：在已学字典的基础上，将一步处理扩展为多步交接，能解释前一步的方向怎样交给汇总步骤。**
 
 假设输入 Python 岗位，本节示例输出为 backend 方向，尚未比较技能。
 
@@ -48,6 +48,13 @@ class TeachingReasoningTests(unittest.TestCase):
 
     def accepted(self):
         saved = copy.deepcopy(self.current)
+        saved["course_balance"]["review"] = {
+            "status": "not_applicable",
+            "applicability": {
+                "rationale": "独立演练岗位方向的数据交接，没有系列课节或相邻课程材料",
+                "evidence": [{"document": "current", "line": 5, "quote": TEXT.splitlines()[4]}],
+            },
+        }
         evidence = {"learning_purpose": 3, "scanability": 3, "prior_knowledge": 3, "input_output": 5, "walkthrough": 7,
                     "design_bridge": 9, "purpose": 5, "steps_and_edges": 9,
                     "field_need": 18, "structure_choice": 20, "naming_readability": 18, "naming_semantics": 18}
@@ -167,6 +174,7 @@ class TeachingReasoningTests(unittest.TestCase):
         current, text = analyze(self.path)
         saved = copy.deepcopy(current)
         prior = self.accepted()
+        saved["course_balance"]["review"] = prior["course_balance"]["review"]
         saved["items"][:-1] = prior["items"]
         review = saved["items"][-1]["review"]
         review["status"] = "reviewed"

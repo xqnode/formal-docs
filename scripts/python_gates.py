@@ -12,6 +12,7 @@ RULES = {
     "PY103": "星号导入",
     "PY104": "导入顺序",
     "PY105": "裸except",
+    "PY106": "函数用途docstring",
     "PD201": "Pydantic2旧API",
     "PD202": "Pydantic2旧配置",
     "SA201": "SQLAlchemy2旧查询",
@@ -81,9 +82,27 @@ def python_blocks(lines, scanner):
 
 
 def check_python_practices(lines, scanner, config):
+    """Analyze only preceding fragments of the same file; future imports cannot rewrite history."""
+    groups, findings, seen = {}, [], set()
+    blocks = python_blocks(lines, scanner)
+    if not blocks:
+        return _check_python_group(lines, scanner, config, [])
+    for block in blocks:
+        prefix = groups.setdefault(block['path'], [])
+        prefix.append(block)
+        last = block['line'] + block['code'].count('\n') + 1
+        for finding in _check_python_group(lines, scanner, config, prefix):
+            if (finding[1] == 0 or block['line'] <= finding[1] <= last) and finding not in seen:
+                findings.append(finding)
+                seen.add(finding)
+    return findings
+
+
+def _check_python_group(lines, scanner, config, blocks):
     """Return (level, source line, rule, detail); never load user dependencies."""
-    findings, imports, parsed = [], {}, []
-    for block in python_blocks(lines, scanner):
+    findings, imports, parsed, node_imports = [], {}, [], {}
+    for original in blocks:
+        block = dict(original)
         tree, shift = parse_example(block["code"])
         block.update(tree=tree, shift=shift)
         parsed.append(block)
@@ -95,11 +114,14 @@ def check_python_practices(lines, scanner, config):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     for alias in node.names:
                         imports[alias.asname or alias.name] = node.module + "." + alias.name
+            # Earlier class bases keep the imports active at their declaration.
+            snapshot = dict(imports)
+            node_imports.update({id(node): snapshot for node in ast.walk(tree)})
 
     def canonical(node):
         value = name_of(node)
         first, separator, rest = value.partition(".")
-        return imports.get(first, first) + (separator + rest if separator else "")
+        return node_imports.get(id(node), imports).get(first, first) + (separator + rest if separator else "")
 
     text = "\n".join(lines)
     version_config = config.get("python_api_versions", {})
@@ -158,6 +180,8 @@ def check_python_practices(lines, scanner, config):
         result = dict(initial or {})
         for node in nodes:
             if isinstance(node, ast.arg):
+                # Every local parameter shadows an inherited module binding.
+                result.pop(node.arg, None)
                 annotation = annotation_type(node.annotation)
                 if annotation in {"sqlalchemy.orm.Session", "sqlalchemy.ext.asyncio.AsyncSession"} or inherited_sessions and annotation in {"Session", "AsyncSession"} and annotation not in imports:
                     result[node.arg] = "session"
@@ -182,6 +206,10 @@ def check_python_practices(lines, scanner, config):
 
     def local_nodes(function):
         yield from function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+        if function.args.vararg:
+            yield function.args.vararg
+        if function.args.kwarg:
+            yield function.args.kwarg
         stack = list(reversed(function.body))
         while stack:
             node = stack.pop()

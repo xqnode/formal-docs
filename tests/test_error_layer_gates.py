@@ -24,7 +24,7 @@ class ErrorLayerGateTests(unittest.TestCase):
                 'from app.common.exceptions import BusinessError\n'
                 'from app.common.response import Response\nrouter = APIRouter()\n'
                 '@router.get("/", summary="查询商品", description="按ID查询商品")\n'
-                'def read():\n    ' + statement)
+                'def read():\n    """查询商品，失败时抛出相应异常。"""\n    ' + statement)
 
     def test_service_and_other_business_layer_must_not_raise_http_exception(self):
         code = ('from fastapi import HTTPException\nfrom app.common.exceptions import BusinessError\n'

@@ -213,6 +213,8 @@ class APITransactionGateTests(unittest.TestCase):
             p = Path(tmp) / 'note.md'
             for code, expected in cases:
                 with self.subTest(code=code):
+                    # Keep these transaction fixtures valid under the independent docstring gate.
+                    code = code.replace('):\n    try:', '):\n    """演示事务操作与异常清理。"""\n    try:')
                     p.write_text('```python\n' + code + '\n```\n', encoding='utf-8')
                     result = subprocess.run([sys.executable, str(SKILL_ROOT / 'scripts/check_notes.py'), str(p)], capture_output=True)
                     self.assertEqual(result.returncode, expected, result.stdout.decode('utf-8'))
@@ -227,7 +229,7 @@ class APITransactionGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'note.md'
             for metadata, expected in [('', 1), (', summary="查询", description="查询列表"', 0)]:
-                p.write_text('```python\nfrom fastapi import FastAPI\napp = FastAPI()\n@app.get("/"' + metadata + ')\ndef read(): return []\n```\n', encoding='utf-8')
+                p.write_text('```python\nfrom fastapi import FastAPI\napp = FastAPI()\n@app.get("/"' + metadata + ')\ndef read():\n    """查询列表。"""\n    return []\n```\n', encoding='utf-8')
                 result = subprocess.run([sys.executable, str(SKILL_ROOT / 'scripts/check_notes.py'), str(p)], capture_output=True)
                 self.assertEqual(result.returncode, expected, result.stdout.decode('utf-8'))
 

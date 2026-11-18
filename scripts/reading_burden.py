@@ -436,6 +436,18 @@ def analyze(text: str, scanner, config: dict | None = None) -> dict:
 def document_report(path: Path, text: str, scanner, config: dict) -> dict:
     text = normalized_source(text)
     analysis = analyze(text, scanner, config)
+    kind = config.get('document_kind', 'auto')
+    if not isinstance(kind, str) or kind not in {'auto', 'tutorial', 'reference'}:
+        raise ValueError('document_kind仅接受auto、tutorial或reference')
+    prose = '\n'.join(line for _, line, role, _ in scanner(text.splitlines(), normalized=True) if role == 'text')
+    lesson = (bool(re.match(r'^\d{2,3}[.、 _-]', path.stem)) or
+              bool(re.search(r'本节|上一节|下一节|学习目标|跟学', prose)))
+    support_name = path.stem.lower() in {'readme', 'index', '索引', '运行说明', '启动说明'}
+    # Reference instructions still get all code/reading checks; only the three-part
+    # pedagogical opening record is unnecessary when no teaching review is involved.
+    if (kind == 'reference' or kind == 'auto' and support_name) and not lesson and not analysis['candidates']:
+        analysis['opening']['required'] = False
+        analysis['opening']['scope'] = 'reference'
     return {
         "path": str(path.resolve()), "source_sha256": digest(text),
         "analysis_sha256": digest(json.dumps(analysis, sort_keys=True, ensure_ascii=False)),
@@ -461,6 +473,8 @@ def report_template(documents: list[dict]) -> dict:
 def review_errors(document: dict, report: dict | None, text: str) -> list[str]:
     """Check review completeness/freshness, not whether its teaching judgment is true."""
     candidates = document["candidates"]
+    if not candidates and not document['opening']['required']:
+        return []
     if report is None:
         errors = ["RDG001 阅读负担候选尚未复核：" + "、".join(c["id"] for c in candidates)] if candidates else []
         if document["opening"]["required"]:

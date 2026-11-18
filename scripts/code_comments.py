@@ -78,6 +78,83 @@ def python_example(code: str) -> tuple[int, bool, bool]:
     return len(active - ignored), any(explanatory(c) for c in comments), pure_config
 
 
+def mask_javascript(code: str) -> str:
+    """Mask literal text without discarding executable ${...}; preserve source offsets."""
+    masked = list(code)
+
+    def blank(start, end):
+        for pos in range(start, min(end, len(code))):
+            if code[pos] != '\n':
+                masked[pos] = ' '
+
+    def quoted(start):
+        quote, pos = code[start], start + 1
+        while pos < len(code):
+            if code[pos] == '\\':
+                pos += 2
+            elif code[pos] == quote:
+                pos += 1
+                break
+            else:
+                pos += 1
+        blank(start, pos)
+        return pos
+
+    def template(start):
+        blank(start, start + 1)
+        pos = start + 1
+        while pos < len(code):
+            if code[pos] == '\\':
+                blank(pos, pos + 2)
+                pos += 2
+            elif code[pos] == '`':
+                blank(pos, pos + 1)
+                return pos + 1
+            elif code.startswith('${', pos):
+                blank(pos, pos + 2)
+                pos = executable(pos + 2, expression=True)
+            else:
+                blank(pos, pos + 1)
+                pos += 1
+        return pos
+
+    def executable(pos, expression=False):
+        depth = 0
+        while pos < len(code):
+            if code.startswith('//', pos) or code.startswith('/*', pos):
+                multiline = code.startswith('/*', pos)
+                end = code.find('*/' if multiline else '\n', pos + 2)
+                stop = len(code) if end < 0 else end + (2 if multiline else 0)
+                blank(pos, stop)
+                pos = stop
+            elif code[pos] in '\'"':
+                pos = quoted(pos)
+            elif code[pos] == '`':
+                pos = template(pos)
+            elif code[pos] == '/' and (not ''.join(masked[:pos]).strip() or re.search(r'(?:[=(:,!\[{};?&|]|\breturn)\s*$', ''.join(masked[:pos]))):
+                literal = re.match(r'/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\\n])+/[a-z]*', code[pos:])
+                if literal:
+                    blank(pos, pos + literal.end())
+                    pos += literal.end()
+                else:
+                    pos += 1
+            elif code[pos] == '{':
+                depth += 1
+                pos += 1
+            elif code[pos] == '}':
+                if expression and depth == 0:
+                    blank(pos, pos + 1)
+                    return pos + 1
+                depth -= 1
+                pos += 1
+            else:
+                pos += 1
+        return pos
+
+    executable(0)
+    return ''.join(masked)
+
+
 def strip_web(code: str, *, css: bool = False, scss: bool = False) -> tuple[str, list[str]]:
     """Lex JS or CSS without interpreting URLs or quoted data as comments."""
     out, comments, index = [], [], 0

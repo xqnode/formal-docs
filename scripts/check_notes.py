@@ -25,15 +25,29 @@ import textwrap
 from pathlib import Path
 
 if __package__:
+    from . import check_minimal as minimal_gate
     from .code_comments import check_code_comments
+    from .function_docstrings import check_function_docstrings
     from .evidence_framing import check_evidence_framing
+    from .frontend_gates import check_frontend_practices
+    from .java_gates import check_java_practices
     from .python_gates import check_python_practices
+    from .sql_gates import check_sql_practices
     from .reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
+    from .carry import carry_minimal, carry_reading, summary as carry_summary
+    from .reading_burden import normalized_source
 else:
+    import check_minimal as minimal_gate
     from code_comments import check_code_comments
+    from function_docstrings import check_function_docstrings
     from evidence_framing import check_evidence_framing
+    from frontend_gates import check_frontend_practices
+    from java_gates import check_java_practices
     from python_gates import check_python_practices
+    from sql_gates import check_sql_practices
     from reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
+    from carry import carry_minimal, carry_reading, summary as carry_summary
+    from reading_burden import normalized_source
 
 # ---- 规则与 Markdown 结构 ---------------------------------------------------
 
@@ -222,6 +236,77 @@ def check_h1(lines):
     return findings
 
 
+def check_npm_commands(lines):
+    """Keep npm.cmd out of the teaching mainline, with a local troubleshooting exception."""
+    token = re.compile(r"(?<![\w.-])npm\.cmd(?![\w.-])", re.IGNORECASE)
+    marker = re.compile(
+        r'^\s*<!-- formal-docs: npm-cmd-troubleshooting reason="([^"\n]+)" -->\s*$'
+    )
+    findings = []
+    trouble_level, pending, exemption = None, None, None
+    in_comment, reported_exception = False, False
+
+    for number, line, kind, context in markdown_lines(lines, normalized=True):
+        raw = lines[number - 1]
+        if kind != "body":
+            exemption = None
+
+        # A quoted heading must not turn the following mainline into an exception area.
+        if kind == "text" and not context:
+            heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)", line)
+            if heading:
+                level, title = len(heading[1]), heading[2]
+                if trouble_level is not None and level <= trouble_level:
+                    trouble_level = None
+                if re.search(r"排错|排查|故障|常见问题|报错|troubleshoot", title, re.I):
+                    trouble_level = level
+
+        if kind == "comment":
+            match = marker.fullmatch(raw)
+            pending = (match[1].strip() or None) if match and trouble_level is not None else None
+        elif kind == "open":
+            # The marker applies only to the next root-level fenced block.
+            exemption = pending if FENCE.match(raw) else None
+            pending, reported_exception = None, False
+        elif kind != "body" and line.strip():
+            pending = None
+
+        visible = line
+        if kind in {"text", "comment"}:
+            # Hide actual HTML comments, keeping rendered text on the same line.
+            # Comments inside code blocks remain literal, reader-visible examples.
+            visible = ""
+            rest = line
+            while rest:
+                if in_comment:
+                    end = rest.find("-->")
+                    if end < 0:
+                        break
+                    in_comment, rest = False, rest[end + 3:]
+                else:
+                    start = rest.find("<!--")
+                    if start < 0:
+                        visible += rest
+                        break
+                    visible += rest[:start]
+                    in_comment, rest = True, rest[start + 4:]
+
+        if not token.search(visible):
+            continue
+        if kind == "body" and exemption:
+            if not reported_exception:
+                findings.append(Finding("INFO", number, "npm命令闸门",
+                                        f"CMD201 仅此排错代码块保留 npm.cmd：{exemption}"))
+                reported_exception = True
+        else:
+            findings.append(Finding(
+                "ERROR", number, "npm命令闸门",
+                "CMD201 正文与主线命令统一使用 npm；npm.cmd 仅可在排错小节中，"
+                "为紧随带非空原因标记的一个围栏代码块保留，不能全篇替换命令"
+            ))
+    return findings
+
+
 def review_hints(lines, cfg):
     """Optional, non-authoritative reminders for links and troubleshooting references."""
     findings, trouble_level, ordinary, candidates = [], None, [], []
@@ -392,9 +477,14 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings: list[Finding] = []
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
+    findings.extend(check_npm_commands(lines))
     findings.extend(check_fastapi_annotations(lines))
     findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
+    findings.extend(Finding(*item) for item in check_frontend_practices(lines, markdown_lines))
+    findings.extend(Finding(*item) for item in check_java_practices(lines, markdown_lines))
+    findings.extend(Finding(*item) for item in check_sql_practices(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
+    findings.extend(Finding(*item) for item in check_function_docstrings(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
@@ -595,6 +685,29 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     return findings
 
 
+def minimal_implementation_findings(paths, review_path=None, report_path=None, scan_only=False, carry_path=None):
+    """Run the built-in formal-docs candidate gate."""
+    gate = minimal_gate
+    current = gate.analyze(paths)
+    if report_path:
+        report = gate.template(current)
+        if carry_path:
+            old = json.loads(Path(carry_path).read_text(encoding="utf-8-sig"))
+            report, stats = carry_minimal(old, report, gate.VERSION)
+            print(carry_summary(stats))
+        with Path(report_path).open("x", encoding="utf-8") as output:
+            json.dump(report, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+    findings = [Finding("WARN", item["line"], item["rule"],
+                        f"{item['file']} {item['description']} id={item['id']}")
+                for item in current["candidates"]]
+    if not scan_only:
+        saved = json.loads(Path(review_path).read_text(encoding="utf-8-sig")) if review_path else None
+        findings.extend(Finding("ERROR", 0, "最小实现闸门", error)
+                        for error in gate.review_errors(current, saved))
+    return findings
+
+
 def main() -> int:
     try:  # Windows 控制台默认可能是 GBK，统一按 UTF-8 输出
         sys.stdout.reconfigure(encoding="utf-8")
@@ -604,9 +717,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="formal-docs 文档自检")
     ap.add_argument("files", nargs="+", help="待检查的 Markdown 文件")
     ap.add_argument("--config", help="项目配置 .formal-docs.json 路径")
-    ap.add_argument("--scan-only", action="store_true", help="仅扫描并报告候选，不执行阅读交付闸门；不得据此宣称交付通过")
+    ap.add_argument("--scan-only", "--draft", dest="scan_only", action="store_true",
+                    help="草稿级：只执行机械规则，候选列为 WARN；用于局部修改与写作中途，不能作为整篇交付依据")
     ap.add_argument("--reading-report", help="生成阅读候选及开头待复核 JSON（仅创建新文件，不覆盖既有记录）")
     ap.add_argument("--reading-review", help="使用与当前文稿匹配的阅读候选及开头复核 JSON 执行默认交付闸门")
+    minimal_group = ap.add_mutually_exclusive_group()
+    minimal_group.add_argument("--minimal-report", help="创建最小实现候选报告，不覆盖已有记录")
+    minimal_group.add_argument("--minimal-review", help="复核最小实现候选；默认阻断未解决候选")
+    ap.add_argument("--reading-carry-from", help="从旧阅读报告迁移仍有效的判断到 --reading-report 新报告")
+    ap.add_argument("--minimal-carry-from", help="从旧最小实现报告迁移仍有效的判断到 --minimal-report 新报告")
     ap.add_argument("--person-style", choices=("neutral", "instructional", "preserve"),
                     help="人称检查策略；覆盖项目配置")
     space_group = ap.add_mutually_exclusive_group()
@@ -614,10 +733,16 @@ def main() -> int:
     space_group.add_argument("--no-space", dest="space", action="store_false", help="强制关闭中英文空格检查")
     ap.set_defaults(space=None)
     args = ap.parse_args()
+    if args.scan_only and args.minimal_review:
+        ap.error("--scan-only 不执行最小实现闸门，不能同时使用 --minimal-review")
     if args.scan_only and args.reading_review:
         ap.error("--scan-only 不执行交付闸门，不能同时使用 --reading-review")
     if args.reading_report and args.reading_review:
         ap.error("生成报告与校验复核记录请分开运行，避免覆盖或混淆")
+    if args.reading_carry_from and not args.reading_report:
+        ap.error("--reading-carry-from 需要同时用 --reading-report 指定新报告文件")
+    if args.minimal_carry_from and not args.minimal_report:
+        ap.error("--minimal-carry-from 需要同时用 --minimal-report 指定新报告文件")
     review = None
     if args.reading_review:
         try:
@@ -629,8 +754,9 @@ def main() -> int:
             print("[error] 阅读复核记录根节点必须是对象", file=sys.stderr)
             return 1
     documents = []
+    texts: dict[str, str] = {}
 
-    order = {"ERROR": 0, "WARN": 1, "INFO": 2}
+    order ={"ERROR": 0, "WARN": 1, "INFO": 2}
     total: dict[str, int] = {"ERROR": 0, "WARN": 0, "INFO": 0}
 
     try:
@@ -664,6 +790,7 @@ def main() -> int:
                 text = p.read_text(encoding="utf-8-sig")
                 document = document_report(p, text, markdown_lines, cfg)
                 documents.append(document)
+                texts[document["path"]] = normalized_source(text)
                 if not args.scan_only:
                     findings.extend(Finding("ERROR", 0, "阅读交付闸门", error)
                                     for error in review_errors(document, review, text))
@@ -680,17 +807,37 @@ def main() -> int:
                 loc = f"L{x.line:<4}" if x.line else "     "
                 print(f"  {x.level:<5} {loc} [{x.kind}] {x.detail}")
 
+    minimal_findings = []
+    if documents:
+        try:
+            minimal_findings = minimal_implementation_findings(
+                [document["path"] for document in documents], args.minimal_review,
+                args.minimal_report, args.scan_only, args.minimal_carry_from)
+        except (OSError, ValueError, TypeError) as exc:
+            minimal_findings = [Finding("ERROR", 0, "最小实现闸门", f"MIG000 {exc}")]
+        for finding in minimal_findings:
+            total[finding.level] += 1
+            print(f"  {finding.level:<5} L{finding.line} [{finding.kind}] {finding.detail}")
+
     if args.reading_report:
         try:
+            report = report_template(documents)
+            if args.reading_carry_from:
+                old = json.loads(Path(args.reading_carry_from).read_text(encoding="utf-8-sig"))
+                report, stats = carry_reading(old, report, texts)
+                print(carry_summary(stats))
             with Path(args.reading_report).open("x", encoding="utf-8") as report_file:
-                json.dump(report_template(documents), report_file, ensure_ascii=False, indent=2)
+                json.dump(report, report_file, ensure_ascii=False, indent=2)
                 report_file.write("\n")
-            print(f"阅读与开头复核报告已生成：{args.reading_report}；review 初始为 pending，不代表通过")
-        except OSError as exc:
+            print(f"阅读与开头复核报告已生成：{args.reading_report}；未沿用的 review 为 pending，不代表通过")
+        except (OSError, ValueError) as exc:
             print(f"[error] 阅读报告创建失败（不覆盖已有文件）：{exc}", file=sys.stderr)
             total["ERROR"] += 1
     if args.scan_only:
-        print("仅扫描模式：未执行阅读交付闸门；退出码 0 不表示交付已通过。")
+        pending = sum(len(d["candidates"]) + int(d["opening"]["required"]) for d in documents)
+        pending += sum(1 for finding in minimal_findings if finding.kind.startswith("MIN1"))
+        print(f"草稿级：仅执行机械规则；阅读/开头/最小实现候选 {pending} 项未复核；"
+              "退出码 0 不表示交付已通过，不能作为整篇交付依据。")
     else:
         print("已执行阅读交付闸门；通过仅表示阅读候选与开头复核记录完备，不保证教学判断正确或已发布。")
     print(f"\n合计：ERROR {total['ERROR']} / WARN {total['WARN']} / INFO {total['INFO']}")
