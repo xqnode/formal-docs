@@ -3,6 +3,7 @@
 import ast
 import re
 import textwrap
+from collections import Counter
 
 
 RULES = {
@@ -13,6 +14,7 @@ RULES = {
     "PY104": "导入顺序",
     "PY105": "裸except",
     "PY106": "函数用途docstring",
+    "PY107": "模块级常量命名",
     "PD201": "Pydantic2旧API",
     "PD202": "Pydantic2旧配置",
     "SA201": "SQLAlchemy2旧查询",
@@ -37,6 +39,79 @@ def name_of(node):
         base = name_of(node.value)
         return base + "." + node.attr if base else ""
     return ""
+
+
+def _module_relative_path(value, canonical):
+    while isinstance(value, ast.BinOp) and isinstance(value.op, ast.Div):
+        if not isinstance(value.right, ast.Constant) or not isinstance(value.right.value, str):
+            return False
+        value = value.left
+    if not isinstance(value, ast.Attribute) or value.attr != "parent":
+        return False
+    value = value.value
+    if (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+            and value.func.attr == "resolve" and not value.args and not value.keywords):
+        value = value.func.value
+    return (isinstance(value, ast.Call) and canonical(value.func) == "pathlib.Path"
+            and len(value.args) == 1 and name_of(value.args[0]) == "__file__" and not value.keywords)
+
+
+def _immutable_literal(value):
+    if isinstance(value, ast.Constant):
+        return True
+    return isinstance(value, ast.Tuple) and all(_immutable_literal(item) for item in value.elts)
+
+
+def _constant_name_candidates(tree):
+    """Nominate explicit constants without guessing intent from module scope alone."""
+    bindings = Counter()
+    named_bindings = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler,
+                      getattr(ast, "pattern", ()))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if any(alias.name == "*" for alias in node.names):
+                return
+            bindings.update(alias.asname or alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            bindings[name_of(node).split(".")[0]] += 1
+        elif isinstance(node, named_bindings):
+            name = getattr(node, "name", None) or getattr(node, "rest", None)
+            if name:
+                bindings[name] += 1
+
+    imports = {}
+
+    def canonical(node):
+        root, separator, rest = name_of(node).partition(".")
+        return imports.get(root, "") + separator + rest if root in imports else ""
+
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and not node.level:
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if bindings[name] == 1:
+                    imports[name] = f"{node.module}.{alias.name}"
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                name = alias.asname or root
+                if bindings[name] == 1:
+                    imports[name] = alias.name if alias.asname else root
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+                continue
+            name = targets[0].id
+            if bindings[name] != 1 or name == name.upper():
+                continue
+            if not bindings["__file__"] and _module_relative_path(node.value, canonical):
+                yield node, name
+            elif isinstance(node, ast.AnnAssign) and _immutable_literal(node.value):
+                annotation = node.annotation
+                if isinstance(annotation, ast.Subscript):
+                    annotation = annotation.value
+                if canonical(annotation) in {"typing.Final", "typing_extensions.Final"}:
+                    yield node, name
 
 
 def parse_example(code):
@@ -614,6 +689,9 @@ def _check_python_group(lines, scanner, config, blocks):
             # signatures are repaired by parse_example; other fragments need context.
             emit("PY000", ast.Constant(value=None, lineno=0), "片段无法静态解析；补全上下文，语法示意改用 text，故障/对照例须逐规则标注原因")
         else:
+            for node, name in _constant_name_candidates(tree):
+                suggestion = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).upper()
+                emit("PY107", node, f"模块级常量 `{name}` 建议用全大写下划线命名，如 `{suggestion}`", "WARN")
             parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
 
             def ancestor(node, types):

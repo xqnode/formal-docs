@@ -16,13 +16,17 @@ metadata:
 - 只处理已授权内容及必要同步。局部任务不扩为整篇重写或无关重构；明确只报告时只读，已授权的常规修正直接完成。
 - 未定的教学顺序、课程范围、技术与业务行为交作者选择；文档任务不自动授权改源码、提交、推送、发布或外发。
 - 正文只保留理解、操作和判断结果需要的信息，不写制作、审查或交付记录；逐句核对必要性。
-- 新手先看懂要解决的问题、具体输入输出及数据交接，再理解设计；不以术语定义、代码跑通或报告齐全代替讲解。
+- 新手先看懂要解决的问题、具体输入输出及数据交接，再理解设计；本节新出现的非常规写法、库参数与设计差异须就近点明，不以术语定义、代码跑通或报告齐全代替讲解。
 - 保留当前必要实现及权限、数据完整性保护；不为未来可能需要增加机制，不凭「最佳实践」擅改既定方案。
 - 名称与强调统一用「……」，代码增量标记也用「新增」；保留语法引号和原样引用。正文最高H2。案例首述区分真实、引用、构造与推演，不泄漏敏感信息。
 
 ## 先选任务入口
 
-只读匹配任务的小节；新写、续写或整篇审查须覆盖对应任务的全部适用判断。
+按两阶段推进，避免写作与填表互相干扰：
+- **阶段一（内容与代码态）**：只读下方匹配任务与技术栈的小节，专心完成内容判断、写作/修订与示例核对；**此阶段不加载报告格式文档**（如 `teaching-report.md`、`reading-burden.md` 及 `validation.md` 的字段细则）。
+- **阶段二（验证与交付态）**：正文与代码定稿后，再读[检查与交付](references/validation.md)运行检查器并按需填写报告；若暴露实质问题再回改正文。
+
+新写、续写或整篇审查须覆盖对应任务的全部适用判断。
 
 | 本轮任务 | 起点与范围 |
 | --- | --- |
@@ -39,11 +43,11 @@ metadata:
 
 | 涉及内容 | 按需加载 |
 | --- | --- |
-| Python代码 | [通用写法](references/python-tutorials.md#通用代码写法)；环境命令、HTTP参数、模型、日志按该文件独立小节读取；[机械闸门细节](references/python-gates.md)在诊断命中项或使用例外时读取 |
+| Python代码 | [通用写法](references/python-tutorials.md#通用代码写法)；环境命令、HTTP参数、日志按该文件独立小节读取；CRUD分层与统一响应按需读[Web API约定](references/python-web-api.md)；[机械闸门细节](references/python-gates.md)在诊断命中项或使用例外时读取 |
 | Java／Vue／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
 | 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断 |
-| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；制作、改图或图解专项再读[图型制作](references/diagrams.md#图型与制作)与[渲染交付](references/diagrams.md#渲染与交付)要求 |
+| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；按[图型制作](references/diagrams.md#图型与制作)判断是否需要 `technical-diagrams` 技能，并按[渲染交付](references/diagrams.md#渲染与交付)核对 |
 
 ## 验证与交付
 

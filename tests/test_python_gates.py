@@ -33,6 +33,60 @@ class PythonGateTests(unittest.TestCase):
     def test_module_conditional_import_is_not_function_import(self):
         self.assertEqual(self.check('from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import os'), [])
 
+    def test_constant_path_in_mcp_lesson_warns_without_flagging_the_server(self):
+        code = (
+            'from pathlib import Path\nfrom mcp.server import MCPServer\n'
+            'materials_dir = Path(__file__).resolve().parent / "materials"\n'
+            'mcp = MCPServer("学习资料")\n'
+            'paths = materials_dir.rglob("*.md")'
+        )
+        warnings = self.check(code)
+        self.assertEqual([(level, line, rule.split(":")[0]) for level, line, rule, _ in warnings],
+                         [('WARN', 4, 'PY107')])
+        self.assertIn('`MATERIALS_DIR`', warnings[0][3])
+        self.assertEqual(self.check(code.replace('materials_dir', 'MATERIALS_DIR')), [])
+
+    def test_explicit_final_literals_and_path_import_aliases_warn(self):
+        code = (
+            'import pathlib as paths\nimport typing as types\n'
+            'from typing_extensions import Final as Fixed\n'
+            'rootDir = paths.Path(__file__).parent / "data" / "samples"\n'
+            'retry_limit: Fixed = 3\n'
+            'allowed_types: types.Final[tuple[str, ...]] = (".md", ".txt")'
+        )
+        hits = self.check(code)
+        self.assertEqual([line for level, line, rule, _ in hits if level == 'WARN' and rule.startswith('PY107:')],
+                         [5, 6, 7])
+        self.assertIn('`ROOT_DIR`', hits[0][3])
+
+    def test_ambiguous_bindings_are_not_constant_candidates(self):
+        cases = {
+            'settings and instances': (
+                'from pathlib import Path\nfrom typing import Final\n'
+                'mcp = MCPServer("example")\nserver: Final = MCPServer("example")\n'
+                'port = 8080\nlabels: Final = ["sample"]\n'
+                'path = Path(home_dir)\noutput = Path(__file__).parent / configured_name'
+            ),
+            'rebinding': (
+                'from pathlib import Path\n'
+                'materials_dir = Path(__file__).parent / "materials"\n'
+                'if alternate:\n    materials_dir = Path(alternate)'
+            ),
+            'shadowed import': (
+                'from pathlib import Path\nPath = CustomPath\n'
+                'materials_dir = Path(__file__).parent / "materials"'
+            ),
+            'local paths': (
+                'from pathlib import Path\n'
+                'def list_notes():\n    materials_dir = Path(__file__).parent / "materials"\n'
+                '    return list(materials_dir.iterdir())'
+            ),
+            'unconfirmed imports': 'materials_dir = Path(__file__).resolve().parent / "materials"\nlimit: Final = 3',
+        }
+        for name, code in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(self.check(code), [])
+
     def test_except_exception_and_finally_are_not_bare_except(self):
         self.assertEqual(self.rules(self.check('try:\n    f()\nexcept:\n    pass')), ['PY105'])
         self.assertEqual(self.check('try:\n    f()\nexcept Exception:\n    raise\nfinally:\n    close()'), [])

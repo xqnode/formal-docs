@@ -6,6 +6,7 @@
 
 | 检查 | 适用范围与入口 |
 | --- | --- |
+| `scripts/verify_doc.py` | 推荐的统一编排入口：按目录一键生成、迁移或校验 `check_notes.py` 与可选 `check_teaching.py` 报告，退出码严格透传，不放宽任何闸门 |
 | `scripts/check_notes.py` | 文档机械检查，以及默认的阅读／开头复核与最小实现候选检查。含 Python 或 FastAPI 代码的写作、修改和审查必须对当前版本运行；其他文档按本次范围检查 |
 | `scripts/check_teaching.py` | 新手完整教程的教学推导复核；系列课程同时绑定相邻材料和大纲，检查跨课节分配。设计原则见[教学推导](beginner-reasoning.md)与[课节分配](course-balance.md)，记录操作见[教学报告](teaching-report.md) |
 | `scripts/check_minimal.py` | 实现新增或调整校验、防御、依赖、抽象，或专项检查过度设计时检查有关文件；若 `check_notes.py` 已覆盖同一范围，复用有效判断，不重复扫描。详见[最小实现](minimal-implementation.md) |
@@ -19,7 +20,7 @@
 | 草稿级 | 局部修改、写作中途自检、只报告的审查 | `check_notes.py` 加 `--draft` | 无机械 ERROR | 「局部检查完成，整篇未验收」，附未复核候选数 |
 | 验收级 | 新写、续写、整篇审改的最终交付 | 默认命令加 `--reading-review`、`--minimal-review`；完整新手教程另跑 `check_teaching.py --review` | 现有全部闸门 | 可宣称整篇验收通过 |
 
-`--draft` 与 `--scan-only` 等价；不带参数的默认命令就是验收级。已有有效报告的局部修改可选用迁移刷新到验收级，不强制。
+`--draft` 与 `--scan-only` 等价；不带参数的默认命令就是验收级。日常写课、局部迭代和只读审稿优先用 `--draft` 跑秒级机械检查并做人工可读性与陌生点自检，不必每改一小步就填写全套 JSON 报告；全篇定稿准备交付验收时再运行完整验收级命令。已有有效报告的局部修改可选用迁移刷新到验收级，不强制。
 
 改稿后重新验收时，用迁移生成新报告，只重填受影响项：
 
@@ -51,7 +52,18 @@ python scripts/check_teaching.py /absolute/path/note.md --draft --report /absolu
 
 ## 运行文档检查
 
-先运行当前文档：
+推荐直接用统一入口 `scripts/verify_doc.py` 编排（减少多条长路径命令试错，不改变底层闸门）：
+
+```bash
+# 草稿级
+python scripts/verify_doc.py /absolute/path/note.md --draft
+# 验收级扫描（新手完整教程加 --teaching；改稿迁移加 --carry-dir /absolute/path/reports-v1）
+python scripts/verify_doc.py /absolute/path/note.md --scan-only --report-dir /absolute/path/reports-v1 --teaching
+# 验收级校验
+python scripts/verify_doc.py /absolute/path/note.md --review-dir /absolute/path/reports-v1 --teaching
+```
+
+需要单独运行底层脚本或自定义报告文件名时，先运行当前文档：
 
 ```bash
 python scripts/check_notes.py /absolute/path/note.md
@@ -88,6 +100,6 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 
 修复有效 ERROR；WARN、INFO 和候选按实际语境处理，不为静态清零删除必要保护或扩大任务。原文和示例中的既定例外必须有具体依据，不能通过改围栏语言、添加空泛豁免等方式绕过。
 
-检查器的覆盖范围见[检查器的边界](#检查器的边界)。按[示例验证](example-validation.md)核对当前任务；有命令、图解和并发／权限内容时，追加对应验证。多步流程不用 `text`／`plain` 箭头块代替图解，须确认目标站点实际可显示。
+检查器的覆盖范围见[检查器的边界](#检查器的边界)。按[示例验证](example-validation.md)核对当前任务；有命令、图解和并发／权限内容时，追加对应验证。2–3 行的微型流程可用 `text` 箭头块直观示意，较长多步流程优先使用经目标站点验证可显示的 Mermaid 或图片图解。
 
 交付前逐句核对新增和修改的正文：删掉后若不影响读者理解、操作或判断结果，就删除。交付简述实质改动、实际验证和未验证项；审查记录与报告留在协作目录，不进入学员正文。仅报告任务不因检查发现问题自动获得修改授权，已有用户及项目授权继续有效。

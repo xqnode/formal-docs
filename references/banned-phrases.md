@@ -53,6 +53,8 @@
 
 空话套话仅作为人工审阅提示，避免把有效的论证连接词机械删除。
 
+审查「大幅提升」「无缝接入」这类评价时，优先写读者能核对的条件、操作、测量值或结果。例如接入说明可以写清要改哪个配置、是否需要重启。缺少依据时删去评价，或说明还需要核对什么。用词示例参考 [zh-tech-writing](https://github.com/leter/zh-tech-writing/blob/main/skills/zh-tech-writing/SKILL.md#语气)。
+
 ## F. 排版
 
 | 检查 | 规则 |

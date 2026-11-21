@@ -16,6 +16,7 @@
 | PY104 | 同一个代码块内，在全局赋值、函数定义或其他代码之后才写模块导入 | PEP 8；模块文档字符串和 `__all__` 等 dunder 声明不阻断导入。分步展示的新增导入单独放块，不按整篇代码块顺序判断 |
 | PY105 | 裸 `except:` | [PEP 8 异常捕获建议](https://peps.python.org/pep-0008/#programming-recommendations)；捕获具体异常，普通兜底使用 `Exception`，资源清理使用 `finally`；需要捕获退出信号后重抛的示例可解释后豁免 |
 | PY106 | 完整自定义函数或 `async def` 缺少非空用途 docstring，或未使用三双引号 | 作者确定的教程约定；用途说明放在函数体首条语句，不能由 `#`、`summary` 或 `description` 代替。定义与边界见下方「函数用途 docstring」 |
+| PY107（WARN） | 可确认的模块级常量用了小写或混合大小写 | [PEP 8 常量命名](https://peps.python.org/pep-0008/#constants)。只看同一 Python 围栏中有明确导入依据、未发现重绑定的固定模块相对路径，或用 `Final` 标注的不可变字面值。普通模块级实例、运行时配置和有歧义的名称交人工判断 |
 | PD201 | 已确认 Pydantic 2，且已知模型或模型实例使用 `dict/json/parse_obj/parse_raw/from_orm/copy/schema`；或从 `pydantic` 导入旧验证装饰器 | [Pydantic 2 迁移指南](https://docs.pydantic.dev/latest/migration/)；提示对应新 API，不自动改写验证器语义，不因任意对象有同名方法就报错 |
 | PD202 | Pydantic 2 模型仍定义内部 `class Config` | 同上；使用 `model_config`，ORM 属性读取使用 `from_attributes`；显式的 `pydantic.v1` 兼容模型不报错 |
 | SA201 | 已确认 SQLAlchemy 2 的 Session 对象调用 `query()` | [SQLAlchemy 2 ORM 迁移指南](https://docs.sqlalchemy.org/en/20/changelog/migration_20.html#orm-usage)；使用 `select()` 和 Session 查询方法，按主键查找用 `Session.get()`；其他对象的 `query()` 不报错 |

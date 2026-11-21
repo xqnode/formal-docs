@@ -14,6 +14,8 @@
 | 并发、权限与失败 | 出现共享状态、数据库写入、外部输入、凭据或资源操作时，按[课程定位](concurrency-security.md#课程定位与验收深度)核对[相关风险](concurrency-security.md#按定位核对相关内容)；风险与当前部署、调用及失败目标对应，不默认加锁、重试或降级 |
 | 实际可用与讲解 | 按[运行核对](example-validation.md#运行与结果核对)逐步拼装并验证输入输出和失败路径；教学代码另查[增量标注](structure-template.md#教学增量代码标注)与[分支注释](structure-template.md#条件分支的教学注释) |
 
+审查 Python 示例时，主动沿调用链核对[类型与返回值](python-tutorials.md#类型与返回值的人工审查)。
+
 审查意见写明触发条件、预期行为、实际行为或证据，以及影响。业务方向、数据安全和跟学阻断优先于措辞或命名优化。必要行为尚不能验证时，写出缺的证据以及它影响哪项判断。读者理解和操作所需的说明仍须出现在正文。
 
 需要判断对照时，只查对应的[方案与反例](minimal-implementation.md#方案与反例对照)、[命名](beginner-reasoning.md#命名审查对照)、[边界与防御](minimal-implementation.md#边界与防御对照)、[并发](concurrency-security.md#并发审查对照)或[工程写法](example-validation.md#工程写法对照)；例子用于核对理由与适用前提，不是每轮必读或要求照搬的模板。

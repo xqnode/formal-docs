@@ -31,9 +31,10 @@
 
 ## 检查入口
 
-在技能目录运行，文档与报告使用绝对路径：
+在技能目录运行，文档与报告使用绝对路径（推荐通过 `scripts/verify_doc.py` 统一编排，也可直接调用 `check_notes.py`）：
 
 ```bash
+python scripts/verify_doc.py /absolute/path/note.md --draft
 python scripts/check_notes.py /absolute/path/note.md
 ```
 
