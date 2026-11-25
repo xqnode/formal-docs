@@ -430,6 +430,35 @@ class ReadingGateCLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("RD102", result.stdout)
 
+    def test_collapsed_details_backup_code_skips_rd102_only_when_primary_snippet_exists(self):
+        full_file = "```jsx\n" + "\n".join(f"// line {i}\nconst item_{i} = {i}" for i in range(20)) + "\n```"
+        incremental = (
+            "## 新增商品表单\n\n"
+            "在 `App` 组件末尾加入提交处理函数：\n\n"
+            "```jsx\nfunction handleSubmit(e) {\n  e.preventDefault()\n}\n```\n\n"
+            "<details>\n<summary>展开核对完整 src/App.jsx</summary>\n\n"
+            f"{full_file}\n\n</details>\n"
+        )
+        result = analyze(incremental, markdown_lines)
+        self.assertNotIn("RD102", [c["rule"] for c in result["candidates"]])
+        self.assertEqual(result["sections"][0]["code_lines"], 3)
+
+        # Hiding the only code block inside <details> without a primary incremental snippet still triggers RD102.
+        hidden_only = (
+            "## 新增商品表单\n\n直接查看完整文件：\n\n"
+            "<details>\n<summary>展开完整代码</summary>\n\n"
+            f"{full_file}\n\n</details>\n"
+        )
+        self.assertIn("RD102", [c["rule"] for c in analyze(hidden_only, markdown_lines)["candidates"]])
+
+        # <details open> stays in the primary reading path and still triggers RD102.
+        expanded = incremental.replace("<details>", "<details open>")
+        self.assertIn("RD102", [c["rule"] for c in analyze(expanded, markdown_lines)["candidates"]])
+
+        # Inline backtick mention of `<details>` does not mask subsequent long code blocks.
+        inline_mention = "## 说明\n\n正文提及 `<details>` 标签用法：\n\n" + full_file + "\n"
+        self.assertIn("RD102", [c["rule"] for c in analyze(inline_mention, markdown_lines)["candidates"]])
+
 
 if __name__ == "__main__":
     unittest.main()

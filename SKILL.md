@@ -44,7 +44,7 @@ metadata:
 | 涉及内容 | 按需加载 |
 | --- | --- |
 | Python代码 | [通用写法](references/python-tutorials.md#通用代码写法)；环境命令、HTTP参数、日志按该文件独立小节读取；CRUD分层与统一响应按需读[Web API约定](references/python-web-api.md)；[机械闸门细节](references/python-gates.md)在诊断命中项或使用例外时读取 |
-| Java／Vue／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
+| Java／前端（React·Vue）／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
 | 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断 |
 | 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；按[图型制作](references/diagrams.md#图型与制作)判断是否需要 `technical-diagrams` 技能，并按[渲染交付](references/diagrams.md#渲染与交付)核对 |

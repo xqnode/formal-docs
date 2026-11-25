@@ -93,7 +93,7 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 - 长代码、段落、状态和数值候选、开头记录：[阅读负担](reading-burden.md)。测量值只提示复核，不按长度自动裁决。
 - 函数用途 docstring、版本 API、路由说明、读写事务和业务错误分层：[Python 检查规则](python-gates.md)。
 - 实现代码的必要注释与 COM201：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
-- Vue/Axios、Java、MySQL：[前端](frontend-tutorials.md)、[Java](java-tutorials.md)、[SQL](sql-tutorials.md)各自维护约定与机械边界。
+- 前端（React／Vue）、Java、MySQL：[前端](frontend-tutorials.md)、[Java](java-tutorials.md)、[SQL](sql-tutorials.md)各自维护约定与机械边界。
 - npm 命令和 FastAPI 参数：[npm](command-validation.md#npm-命令闸门)、[FastAPI](python-gates.md#fastapi-参数声明闸门)各自维护主线写法与单块例外。
 
 ## 人工核对与交付

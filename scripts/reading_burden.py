@@ -30,6 +30,13 @@ IMAGE = re.compile(
 )
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 TABLE_DIVIDER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
+INLINE_CODE_SPAN = re.compile(r"(`+)([^`]*?)\1")
+DETAILS_TAG = re.compile(r"<(/?)details(?:\s+([^>]*))?>", re.I)
+DETAILS_OPEN_ATTR = re.compile(r"(?:^|\s)open(?:\s|=|$)", re.I)
+DETAILS_SHELL_LINE = re.compile(
+    r"^\s*(?:</?details(?:\s+[^>]*)?>|<summary(?:\s+[^>]*)?>.*?</summary>|</?summary(?:\s+[^>]*)?>)+\s*$",
+    re.I,
+)
 _GENERIC_ATOM = (
     r"(?:已经检查过|已经检查|已检查过|已检查|已复核|已审阅|检查完成|复核完成|"
     r"未发现问题|没有问题|无问题|可以通过|通过|符合要求|无需配图|不需要配图|"
@@ -140,6 +147,7 @@ class Block:
     text: str
     language: str = ""
     context: tuple = ()
+    collapsed: bool = False
 
 
 @dataclass
@@ -155,9 +163,10 @@ def sections_from(text: str, scanner) -> list[Section]:
     sections = [Section("开头", 1, len(lines))]
     headings: list[tuple[int, str]] = []
     pending: list[tuple[int, str, str]] = []
-    fence: tuple[int, str] | None = None
+    fence: tuple[int, str, bool] | None = None
     fence_body: list[str] = []
     blank_contexts: dict[int, tuple] = {}
+    details_stack: list[bool] = []
     frontmatter_end = 0
     if lines and lines[0].strip() == "---":
         for index, line in enumerate(lines[1:], 2):
@@ -182,7 +191,7 @@ def sections_from(text: str, scanner) -> list[Section]:
             blank_contexts[number] = context
         if kind == "open":
             flush()
-            fence = (number, context)
+            fence = (number, context, any(details_stack))
             fence_body = []
             continue
         if kind == "body":
@@ -190,34 +199,38 @@ def sections_from(text: str, scanner) -> list[Section]:
             continue
         if kind in {"close", "unclosed"}:
             if fence:
-                opening, language = fence
+                opening, language, is_collapsed = fence
                 end = number if kind == "close" else len(lines)
                 sections[-1].blocks.append(Block(
                     "visual" if language == "mermaid" else "code",
-                    opening, end, "\n".join(fence_body), language,
+                    opening, end, "\n".join(fence_body), language, collapsed=is_collapsed,
                 ))
                 fence = None
             continue
         # Losing a quote/list container can terminate a fence without a closer.
         if fence:
-            opening, language = fence
+            opening, language, is_collapsed = fence
             sections[-1].blocks.append(Block("code", opening, number - 1,
-                                             "\n".join(fence_body), language))
+                                             "\n".join(fence_body), language, collapsed=is_collapsed))
             fence = None
         if kind == "comment":
             flush()
             continue
         if kind == "code":
             flush()
+            is_collapsed = any(details_stack)
             previous = sections[-1].blocks[-1] if sections[-1].blocks else None
             if (previous and previous.language == "indented" and previous.context == context
+                    and previous.collapsed == is_collapsed
                     and all(blank_contexts.get(n) == context for n in range(previous.end + 1, number))):
                 # Blank lines inside the same quote/list container continue an
                 # indented block. Real prose and container changes end it.
                 previous.text += "\n" * (number - previous.end) + line
                 previous.end = number
             else:
-                sections[-1].blocks.append(Block("code", number, number, line, "indented", context))
+                sections[-1].blocks.append(
+                    Block("code", number, number, line, "indented", context, collapsed=is_collapsed)
+                )
             continue
         if not line.strip():
             flush()
@@ -227,11 +240,26 @@ def sections_from(text: str, scanner) -> list[Section]:
         is_list = any(item[0] == "list" for item in context)
         if heading and not is_quote and not is_list:
             flush()
+            details_stack.clear()
             level, title = len(heading[1]), heading[2]
             headings = [(depth, value) for depth, value in headings if depth < level]
             headings.append((level, title))
             sections[-1].end = number - 1
             sections.append(Section(" / ".join(value for _, value in headings), number, len(lines)))
+            continue
+        unmasked = INLINE_CODE_SPAN.sub("", line)
+        tags = list(DETAILS_TAG.finditer(unmasked))
+        if tags:
+            flush()
+            for tag in tags:
+                if tag.group(1) == "/":
+                    if details_stack:
+                        details_stack.pop()
+                else:
+                    attrs = tag.group(2) or ""
+                    details_stack.append(not bool(DETAILS_OPEN_ATTR.search(attrs)))
+        if DETAILS_SHELL_LINE.fullmatch(unmasked):
+            flush()
             continue
         if image_spans(line):
             flush()
@@ -246,8 +274,10 @@ def sections_from(text: str, scanner) -> list[Section]:
         pending.append((number, line, block_kind))
     flush()
     if fence:
-        opening, language = fence
-        sections[-1].blocks.append(Block("code", opening, len(lines), "\n".join(fence_body), language))
+        opening, language, is_collapsed = fence
+        sections[-1].blocks.append(
+            Block("code", opening, len(lines), "\n".join(fence_body), language, collapsed=is_collapsed)
+        )
     return [section for section in sections if section.blocks]
 
 
@@ -361,11 +391,19 @@ def analyze(text: str, scanner, config: dict | None = None) -> dict:
         prose = [b for b in section.blocks if b.kind in {"paragraph", "list"}]
         visuals = sum(b.kind == "visual" for b in section.blocks)
         tables = sum(b.kind == "table" for b in section.blocks)
+        has_primary_code = any(
+            b.kind == "code" and not b.collapsed and any(line.strip() for line in b.text.splitlines())
+            for b in section.blocks
+        )
+        primary_code_blocks = [
+            b for b in section.blocks
+            if b.kind == "code" and (not b.collapsed or not has_primary_code)
+        ]
         measurement = {
             "section": section.title, "line": section.start, "end_line": section.end,
             "prose_chars": sum(visible_chars(b.text) for b in prose),
             "paragraphs": sum(b.kind == "paragraph" for b in prose),
-            "code_lines": sum(len(b.text.splitlines()) for b in section.blocks if b.kind == "code"),
+            "code_lines": sum(len(b.text.splitlines()) for b in primary_code_blocks),
             "tables": tables, "visuals": visuals,
         }
         metrics.append(measurement)
@@ -391,9 +429,7 @@ def analyze(text: str, scanner, config: dict | None = None) -> dict:
                 {"run_chars": sum(visible_chars(b.text) for b in largest),
                  "paragraphs": sum(b.kind == "paragraph" for b in largest)})
 
-        for block in section.blocks:
-            if block.kind != "code":
-                continue
+        for block in primary_code_blocks:
             nonempty = sum(bool(line.strip()) for line in block.text.splitlines())
             if nonempty >= policy["code_lines"]:
                 add("RD102", section, block.start, block.end,
