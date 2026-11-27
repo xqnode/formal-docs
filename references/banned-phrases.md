@@ -55,6 +55,8 @@
 
 审查「大幅提升」「无缝接入」这类评价时，优先写读者能核对的条件、操作、测量值或结果。例如接入说明可以写清要改哪个配置、是否需要重启。缺少依据时删去评价，或说明还需要核对什么。用词示例参考 [zh-tech-writing](https://github.com/leter/zh-tech-writing/blob/main/skills/zh-tech-writing/SKILL.md#语气)。
 
+句式腔调、伪接地气动词癖、称呼混用与顺句自查见[中文自然表达审查](chinese-fluency.md)。
+
 ## F. 排版
 
 | 检查 | 规则 |

@@ -37,6 +37,7 @@ metadata:
 | 代码审查或实现精简 | [代码审查入口](references/code-review.md)，先判断需求、职责与行为，再查对应技术细则 |
 | 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)与[操作与运行](references/course-notes.md#操作与运行)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
 | 独立审核或甜点审改 | 在已授权范围加载[复审流程](references/review-loop.md)；普通任务不自动派代理，专项不扩成全篇闭环 |
+| 去 AI 味、顺句或中文自然表达 | 按[中文自然表达审查](references/chinese-fluency.md)逐项自查；按需启用可选 `dsh` 单篇独立顺句，改后重跑 `--draft` 机械检查 |
 
 按锚点读取相关小节，遇到同级或上级标题时结束。判断所需的上下文可向前后扩展。多个入口指向同一规则时合并读取，适用判断仍须覆盖。
 
