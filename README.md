@@ -38,7 +38,7 @@ python scripts/verify_doc.py /absolute/path/note.md --draft
 python scripts/check_notes.py /absolute/path/note.md
 ```
 
-局部修改与写作中途加 `--draft` 走草稿级；整篇最终交付用默认命令走验收级。需要教学复核、生成或迁移报告时，按[检查与交付](references/validation.md#检查分级)操作。静态检查不替代实际运行和教学判断。
+日常写作、局部修改与常规交付优先加 `--draft` 走草稿级（机械检查 + 防劝退硬闸门），配合人工通读或独立盲审；旗舰大课终版归档或明确要求完整证据链时，再用默认命令走验收级 JSON 报告（见[检查与交付](references/validation.md#检查分级)）。静态检查不替代实际运行和教学判断。
 
 文风、编号、版本等项目配置见[配置说明](references/banned-phrases.md#项目配置-formal-docsjson)。抽取命令与相邻输出时使用：
 
