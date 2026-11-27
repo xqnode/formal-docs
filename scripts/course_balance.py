@@ -36,15 +36,10 @@ def document(path, role, scanner):
     prose = [block for block in blocks if block.kind in PROSE]
     code = [block for block in blocks if block.kind == "code"]
     impl_code = [block for block in code if block.language.lower() not in OUTPUT]
-    has_primary_impl = any(
-        not block.collapsed and any(line.strip() for line in block.text.splitlines())
-        for block in impl_code
-    )
-    counted_impl = [block for block in impl_code if not block.collapsed or not has_primary_impl]
     metrics = {
         "prose_chars": sum(len(re.sub(r"\s", "", block.text)) for block in prose),
         "code_lines": sum(sum(bool(line.strip()) for line in block.text.splitlines())
-                          for block in counted_impl),
+                          for block in impl_code),
         "output_lines": sum(sum(bool(line.strip()) for line in block.text.splitlines())
                             for block in code if block.language.lower() in OUTPUT),
     }

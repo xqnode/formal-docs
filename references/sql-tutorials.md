@@ -20,7 +20,7 @@ CREATE DATABASE course_demo
     CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE activity (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '活动编号',
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '活动 ID',
     name VARCHAR(100) NOT NULL COMMENT '活动名称',
     start_time DATETIME NOT NULL COMMENT '活动开始时间'
 ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='活动信息表';

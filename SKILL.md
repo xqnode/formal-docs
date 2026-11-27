@@ -19,6 +19,7 @@ metadata:
 - 新手先看懂要解决的问题、具体输入输出及数据交接，再理解设计；本节新出现的非常规写法、库参数与设计差异须就近点明，不以术语定义、代码跑通或报告齐全代替讲解。
 - 保留当前必要实现及权限、数据完整性保护；不为未来可能需要增加机制，不凭「最佳实践」擅改既定方案。
 - 名称与强调统一用「……」，代码增量标记也用「新增」；保留语法引号和原样引用。正文最高H2。案例首述区分真实、引用、构造与推演，不泄漏敏感信息。
+- 指代数据库表主键的值及引用该主键的外键值时，用「评价 ID」「商品 ID」等写法，正文、图解、示例注释和输出用语一致。保留订单号、商品编码、序号等业务用语及实际界面标签。
 
 ## 先选任务入口
 
@@ -26,15 +27,15 @@ metadata:
 - **阶段一（内容与代码态）**：只读下方匹配任务与技术栈的小节，专心完成内容判断、写作/修订与示例核对；**此阶段不加载报告格式文档**（如 `teaching-report.md`、`reading-burden.md` 及 `validation.md` 的字段细则）。
 - **阶段二（验证与交付态）**：正文与代码定稿后，再读[检查与交付](references/validation.md)运行检查器并按需填写报告；若暴露实质问题再回改正文。
 
-新写、续写或整篇审查须覆盖对应任务的全部适用判断。
+新写、续写或整篇审查须覆盖对应任务的全部适用判断。用户要求「通读全文」或检查全文是否自然、好懂时，执行[通读与可读性复核](references/structure-template.md#通读与可读性复核)，再按任务加载下表的其他适用内容。
 
 | 本轮任务 | 起点与范围 |
 | --- | --- |
 | 局部文字或格式 | 按[局部修订](references/structure-template.md#技术说明与局部修订)核对受影响内容，疑难表述查[相应正反例](references/examples.md)，不因此重审全文 |
-| 开头与学习目的 | [开头入口](references/structure-template.md#开头的读者入口)及[教学推导](references/beginner-reasoning.md#固定复核流程灵活组织正文) |
+| 开头与学习目的 | [开头入口](references/structure-template.md#开头的读者入口)及[教学推导](references/beginner-reasoning.md#固定复核流程灵活组织正文)；系列课及试读追加[课程开头与试读](references/course-notes.md#课程开头与试读) |
 | 局部改名 | [命名与字段解释](references/beginner-reasoning.md#命名与字段解释)，核对受影响引用、契约与必要回归 |
 | 代码审查或实现精简 | [代码审查入口](references/code-review.md)，先判断需求、职责与行为，再查对应技术细则 |
-| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[操作与运行](references/course-notes.md#操作与运行)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
+| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)与[操作与运行](references/course-notes.md#操作与运行)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
 | 独立审核或甜点审改 | 在已授权范围加载[复审流程](references/review-loop.md)；普通任务不自动派代理，专项不扩成全篇闭环 |
 
 按锚点读取相关小节，遇到同级或上级标题时结束。判断所需的上下文可向前后扩展。多个入口指向同一规则时合并读取，适用判断仍须覆盖。

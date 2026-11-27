@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from scripts.check_notes import check_file, load_rules, markdown_lines
-from scripts.reading_burden import analyze, document_report, report_template, review_errors
+from scripts.reading_burden import analyze, check_burden_gates, document_report, report_template, review_errors
 
 
 LONG_RECORD = "## 请求追踪\n\n完整记录用于查阅，可以按字段定位。\n\n```json\n{\n" + ",\n".join(
@@ -430,34 +430,153 @@ class ReadingGateCLITests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("RD102", result.stdout)
 
-    def test_collapsed_details_backup_code_skips_rd102_only_when_primary_snippet_exists(self):
+    def test_rd205_blocks_raw_details_and_summary_tags_but_allows_code_and_inline_mentions(self):
         full_file = "```jsx\n" + "\n".join(f"// line {i}\nconst item_{i} = {i}" for i in range(20)) + "\n```"
-        incremental = (
+        with_details = (
             "## 新增商品表单\n\n"
             "在 `App` 组件末尾加入提交处理函数：\n\n"
             "```jsx\nfunction handleSubmit(e) {\n  e.preventDefault()\n}\n```\n\n"
             "<details>\n<summary>展开核对完整 src/App.jsx</summary>\n\n"
             f"{full_file}\n\n</details>\n"
         )
-        result = analyze(incremental, markdown_lines)
-        self.assertNotIn("RD102", [c["rule"] for c in result["candidates"]])
-        self.assertEqual(result["sections"][0]["code_lines"], 3)
+        # <details> is banned by RD205 and no longer waives RD102.
+        findings = check_burden_gates(with_details, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD205" in msg for lvl, _, _, msg in findings))
+        self.assertIn("RD102", [c["rule"] for c in analyze(with_details, markdown_lines)["candidates"]])
 
-        # Hiding the only code block inside <details> without a primary incremental snippet still triggers RD102.
-        hidden_only = (
-            "## 新增商品表单\n\n直接查看完整文件：\n\n"
-            "<details>\n<summary>展开完整代码</summary>\n\n"
-            f"{full_file}\n\n</details>\n"
+        # Orphan </details> or <summary> also triggers RD205.
+        for orphan in ("## 说明\n\n这里残留了一行：\n\n</details>\n", "## 说明\n\n<summary>标题</summary>\n"):
+            with self.subTest(orphan=orphan):
+                res = check_burden_gates(orphan, markdown_lines)
+                self.assertTrue(any(lvl == "ERROR" and "RD205" in msg for lvl, _, _, msg in res))
+
+        # Inline backtick mention and fenced HTML code examples do NOT trigger RD205.
+        safe = (
+            "## HTML 折叠标签说明\n\n"
+            "正文提到 `<details>` 和 `</details>` 与 `<summary>` 的写法：\n\n"
+            "```html\n<details>\n  <summary>示例</summary>\n  <p>内容</p>\n</details>\n```\n"
         )
-        self.assertIn("RD102", [c["rule"] for c in analyze(hidden_only, markdown_lines)["candidates"]])
+        self.assertEqual(check_burden_gates(safe, markdown_lines), [])
 
-        # <details open> stays in the primary reading path and still triggers RD102.
-        expanded = incremental.replace("<details>", "<details open>")
-        self.assertIn("RD102", [c["rule"] for c in analyze(expanded, markdown_lines)["candidates"]])
 
-        # Inline backtick mention of `<details>` does not mask subsequent long code blocks.
-        inline_mention = "## 说明\n\n正文提及 `<details>` 标签用法：\n\n" + full_file + "\n"
-        self.assertIn("RD102", [c["rule"] for c in analyze(inline_mention, markdown_lines)["candidates"]])
+class BurdenHardGateTests(unittest.TestCase):
+    def run_cli(self, content: str, *options: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "note.md"
+            doc.write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "check_notes.py"), str(doc), *options],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+
+    def test_rd202_blocks_giant_json_and_allows_concise_excerpt(self):
+        giant_json = "```json\n{\n" + ",\n".join(f'  "k{i}": {i}' for i in range(46)) + "\n}\n```"
+        bad = f"## 核对结果\n\n核对以下完整字段：\n\n{giant_json}\n"
+        findings = check_burden_gates(bad, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD202" in msg for lvl, _, _, msg in findings))
+
+        # Draft CLI must fail with exit code 1 on RD202.
+        res = self.run_cli(bad, "--draft")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("RD202", res.stdout)
+
+        # Showing a concise excerpt and pointing to repo fixture passes cleanly.
+        good = (
+            "## 核对结果\n\n关键字段节选如下（完整文件见 `data/expected.json`）：\n\n"
+            "```json\n{\"k0\": 0, \"k1\": 1}\n```\n"
+        )
+        self.assertEqual(check_burden_gates(good, markdown_lines), [])
+
+        # Wrapping giant JSON in <details> fails BOTH RD205 and RD202.
+        wrapped = (
+            "## 核对结果\n\n完整记录：\n\n"
+            "<details>\n<summary>展开完整 JSON</summary>\n\n"
+            f"{giant_json}\n\n</details>\n"
+        )
+        wrapped_findings = check_burden_gates(wrapped, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD205" in msg for lvl, _, _, msg in wrapped_findings))
+        self.assertTrue(any(lvl == "ERROR" and "RD202" in msg for lvl, _, _, msg in wrapped_findings))
+
+    def test_rd203_blocks_giant_shell_script_and_allows_concise_command(self):
+        long_ps = "```powershell\n" + "\n".join(f'$v{i} = "val_{i}"' for i in range(42)) + "\n```"
+        bad = f"## 运行反例\n\n复制执行：\n\n{long_ps}\n"
+        findings = check_burden_gates(bad, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD203" in msg for lvl, _, _, msg in findings))
+
+        short_ps = "```powershell\n" + "\n".join(f'$v{i} = "val_{i}"' for i in range(25)) + "\n```"
+        self.assertEqual(check_burden_gates(f"## 运行反例\n\n{short_ps}\n", markdown_lines), [])
+
+    def test_rd204_blocks_repeated_full_file_and_allows_incremental_snippet(self):
+        base_lines = [
+            "import asyncio",
+            "import base64",
+            "from app.core.config import get_settings",
+            "async def extract_quote(image: bytes, mime_type: str) -> str:",
+            '    """抽取报价。"""',
+            "    settings = get_settings()",
+            "    if not settings.vl_model_api_key.strip():",
+            '        raise ValueError("missing key")',
+        ] + [f"    step_{i} = image[{i}:{i + 1}]" for i in range(28)] + [
+            "    return str(step_0)",
+            "async def main() -> None:",
+            '    """入口。"""',
+            "    print(await extract_quote(b'x', 'image/png'))",
+        ]
+        first_block = "```python\n" + "\n".join(base_lines) + "\n```"
+        second_block = "```python\n" + "\n".join(base_lines[:-1] + ["    print('upgraded', await extract_quote(b'x', 'image/png'))"]) + "\n```"
+        repeated = (
+            "## 1. 初版 `backend/app/agent/model_client.py`\n\n"
+            f"{first_block}\n\n"
+            "## 2. 升级 `backend/app/agent/model_client.py`\n\n"
+            f"{second_block}\n"
+        )
+        findings = check_burden_gates(repeated, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD204" in msg for lvl, _, _, msg in findings))
+
+        incremental = (
+            "## 1. 初版 `backend/app/agent/model_client.py`\n\n"
+            f"{first_block}\n\n"
+            "## 2. 升级 `backend/app/agent/model_client.py`\n\n"
+            "仅修改 `main()` 打印方式（完整文件对照本节 Release）：\n\n"
+            "```python\nasync def main() -> None:\n    \"\"\"入口。\"\"\"\n    print('upgraded', await extract_quote(b'x', 'image/png'))\n```\n"
+        )
+        self.assertEqual(check_burden_gates(incremental, markdown_lines), [])
+
+    def test_rd205_draft_cli_blocks_details_tag(self):
+        doc = "## 折叠示例\n\n<details>\n<summary>展开</summary>\n\n内容\n\n</details>\n"
+        res = self.run_cli(doc, "--draft")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("RD205", res.stdout)
+
+    def test_rd201_blocks_too_many_long_blocks_or_total_primary_lines(self):
+        sections = []
+        for idx in range(5):
+            code = "\n".join(f"val_{idx}_{line} = {line} + {idx}" for line in range(30))
+            sections.append(f"## {idx + 1}. 模块 {idx}\n\n```python\n{code}\n```")
+        doc = "\n\n".join(sections) + "\n"
+        findings = check_burden_gates(doc, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD201" in msg for lvl, _, _, msg in findings))
+
+    def test_burden_gate_ignore_honors_specific_rule_and_rejects_empty_or_all(self):
+        giant_json = "```json\n{\n" + ",\n".join(f'  "k{i}": {i}' for i in range(46)) + "\n}\n```"
+        ignored = (
+            "## 协议样本\n\n"
+            '<!-- formal-docs: burden-gate-ignore rules="RD202" reason="协议核对必须展示完整报文" -->\n\n'
+            f"{giant_json}\n"
+        )
+        findings = check_burden_gates(ignored, markdown_lines)
+        self.assertFalse(any(lvl == "ERROR" for lvl, _, _, _ in findings))
+        self.assertTrue(any(lvl == "INFO" and "RD202" in msg and "协议核对必须展示完整报文" in msg for lvl, _, _, msg in findings))
+
+        for bad_marker in (
+            '<!-- formal-docs: burden-gate-ignore rules="ALL" reason="跳过全部" -->',
+            '<!-- formal-docs: burden-gate-ignore rules="RD202" reason="" -->',
+        ):
+            with self.subTest(bad_marker=bad_marker):
+                doc = f"## 协议样本\n\n{bad_marker}\n\n{giant_json}\n"
+                res = check_burden_gates(doc, markdown_lines)
+                self.assertTrue(any(lvl == "WARN" for lvl, _, _, _ in res))
+                self.assertTrue(any(lvl == "ERROR" and "RD202" in msg for lvl, _, _, msg in res))
 
 
 if __name__ == "__main__":

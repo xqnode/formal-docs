@@ -33,7 +33,7 @@ if __package__:
     from .java_gates import check_java_practices
     from .python_gates import check_python_practices
     from .sql_gates import check_sql_practices
-    from .reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
+    from .reading_burden import analyze as analyze_reading, check_burden_gates, document_report, report_template, review_errors
     from .carry import carry_minimal, carry_reading, summary as carry_summary
     from .reading_burden import normalized_source
 else:
@@ -45,7 +45,7 @@ else:
     from java_gates import check_java_practices
     from python_gates import check_python_practices
     from sql_gates import check_sql_practices
-    from reading_burden import analyze as analyze_reading, document_report, report_template, review_errors
+    from reading_burden import analyze as analyze_reading, check_burden_gates, document_report, report_template, review_errors
     from carry import carry_minimal, carry_reading, summary as carry_summary
     from reading_burden import normalized_source
 
@@ -486,6 +486,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
     findings.extend(Finding(*item) for item in check_function_docstrings(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
+    findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
                     for c in analyze_reading(text, markdown_lines, cfg)["candidates"])

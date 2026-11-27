@@ -6,6 +6,7 @@ the current source and analysis, and never interpreted as commands or Markdown.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -21,6 +22,43 @@ DEFAULT_SENSITIVITY = {
     "prose_run_paragraphs": 4,
     "code_lines": 28,
 }
+BURDEN_HARD_RULES = frozenset({"RD201", "RD202", "RD203", "RD204", "RD205"})
+BURDEN_MAX_LONG_BLOCKS = 4
+BURDEN_MAX_PRIMARY_CODE_LINES = 320
+BURDEN_MAX_DATA_LINES = 45
+BURDEN_MAX_SHELL_LINES = 40
+BURDEN_REPEAT_MIN_LINES = 35
+BURDEN_DATA_LANGUAGES = frozenset({
+    "json", "jsonc", "yaml", "yml", "toml", "xml",
+    "text", "txt", "output", "plain", "log", "csv",
+})
+BURDEN_SHELL_LANGUAGES = frozenset({
+    "powershell", "pwsh", "ps1", "bash", "sh", "shell", "zsh", "cmd", "bat",
+})
+BURDEN_NON_SOURCE_LANGUAGES = (
+    BURDEN_DATA_LANGUAGES
+    | BURDEN_SHELL_LANGUAGES
+    | frozenset({"", "mermaid", "markdown", "md", "dotenv", "env", "ini", "conf", "diff", "indented"})
+)
+BURDEN_LANG_FAMILY = {
+    "py": "python", "python": "python", "python3": "python",
+    "js": "javascript", "javascript": "javascript", "mjs": "javascript", "cjs": "javascript",
+    "ts": "typescript", "typescript": "typescript",
+    "jsx": "jsx", "tsx": "tsx",
+}
+BURDEN_IGNORE_COMMENT = re.compile(
+    r"^\s*<!--\s*formal-docs:\s*burden-gate-ignore\b(.*?)-->\s*$",
+    re.I,
+)
+BURDEN_IGNORE_ATTR = re.compile(r'([a-zA-Z_]+)\s*=\s*"([^"]*)"')
+SOURCE_PATH_MENTION = re.compile(
+    r"(?<![A-Za-z0-9_/-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:py|js|jsx|ts|tsx|vue|java|go|rs|sql|html|css|scss))(?![A-Za-z0-9_.-])"
+)
+DEF_SIGNATURE = re.compile(
+    r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function|interface|type)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
+)
+COMMENT_ONLY_LINE = re.compile(r"^\s*(?:#|//|/\*|\*|\*/|--|<!--)")
+TRIVIAL_CODE_LINE = re.compile(r"^[\s{}\[\](),;:'\"`]+$|^return$|^pass$|^break$|^continue$")
 # Inline destinations allow escaped punctuation, a balanced parenthesis pair,
 # angle-bracket destinations and optional titles. Literal code is masked below.
 IMAGE = re.compile(
@@ -31,12 +69,9 @@ IMAGE = re.compile(
 HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 TABLE_DIVIDER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 INLINE_CODE_SPAN = re.compile(r"(`+)([^`]*?)\1")
-DETAILS_TAG = re.compile(r"<(/?)details(?:\s+([^>]*))?>", re.I)
-DETAILS_OPEN_ATTR = re.compile(r"(?:^|\s)open(?:\s|=|$)", re.I)
-DETAILS_SHELL_LINE = re.compile(
-    r"^\s*(?:</?details(?:\s+[^>]*)?>|<summary(?:\s+[^>]*)?>.*?</summary>|</?summary(?:\s+[^>]*)?>)+\s*$",
-    re.I,
-)
+DETAILS_OPEN_TAG = re.compile(r"<details(?:\s+[^>]*)?>", re.I)
+DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
+SUMMARY_TAG = re.compile(r"</?summary(?:\s+[^>]*)?>", re.I)
 _GENERIC_ATOM = (
     r"(?:已经检查过|已经检查|已检查过|已检查|已复核|已审阅|检查完成|复核完成|"
     r"未发现问题|没有问题|无问题|可以通过|通过|符合要求|无需配图|不需要配图|"
@@ -147,7 +182,6 @@ class Block:
     text: str
     language: str = ""
     context: tuple = ()
-    collapsed: bool = False
 
 
 @dataclass
@@ -163,10 +197,9 @@ def sections_from(text: str, scanner) -> list[Section]:
     sections = [Section("开头", 1, len(lines))]
     headings: list[tuple[int, str]] = []
     pending: list[tuple[int, str, str]] = []
-    fence: tuple[int, str, bool] | None = None
+    fence: tuple[int, str] | None = None
     fence_body: list[str] = []
     blank_contexts: dict[int, tuple] = {}
-    details_stack: list[bool] = []
     frontmatter_end = 0
     if lines and lines[0].strip() == "---":
         for index, line in enumerate(lines[1:], 2):
@@ -191,7 +224,7 @@ def sections_from(text: str, scanner) -> list[Section]:
             blank_contexts[number] = context
         if kind == "open":
             flush()
-            fence = (number, context, any(details_stack))
+            fence = (number, context)
             fence_body = []
             continue
         if kind == "body":
@@ -199,38 +232,33 @@ def sections_from(text: str, scanner) -> list[Section]:
             continue
         if kind in {"close", "unclosed"}:
             if fence:
-                opening, language, is_collapsed = fence
+                opening, language = fence
                 end = number if kind == "close" else len(lines)
                 sections[-1].blocks.append(Block(
                     "visual" if language == "mermaid" else "code",
-                    opening, end, "\n".join(fence_body), language, collapsed=is_collapsed,
+                    opening, end, "\n".join(fence_body), language,
                 ))
                 fence = None
             continue
         # Losing a quote/list container can terminate a fence without a closer.
         if fence:
-            opening, language, is_collapsed = fence
-            sections[-1].blocks.append(Block("code", opening, number - 1,
-                                             "\n".join(fence_body), language, collapsed=is_collapsed))
+            opening, language = fence
+            sections[-1].blocks.append(Block("code", opening, number - 1, "\n".join(fence_body), language))
             fence = None
         if kind == "comment":
             flush()
             continue
         if kind == "code":
             flush()
-            is_collapsed = any(details_stack)
             previous = sections[-1].blocks[-1] if sections[-1].blocks else None
             if (previous and previous.language == "indented" and previous.context == context
-                    and previous.collapsed == is_collapsed
                     and all(blank_contexts.get(n) == context for n in range(previous.end + 1, number))):
                 # Blank lines inside the same quote/list container continue an
                 # indented block. Real prose and container changes end it.
                 previous.text += "\n" * (number - previous.end) + line
                 previous.end = number
             else:
-                sections[-1].blocks.append(
-                    Block("code", number, number, line, "indented", context, collapsed=is_collapsed)
-                )
+                sections[-1].blocks.append(Block("code", number, number, line, "indented", context))
             continue
         if not line.strip():
             flush()
@@ -240,26 +268,11 @@ def sections_from(text: str, scanner) -> list[Section]:
         is_list = any(item[0] == "list" for item in context)
         if heading and not is_quote and not is_list:
             flush()
-            details_stack.clear()
             level, title = len(heading[1]), heading[2]
             headings = [(depth, value) for depth, value in headings if depth < level]
             headings.append((level, title))
             sections[-1].end = number - 1
             sections.append(Section(" / ".join(value for _, value in headings), number, len(lines)))
-            continue
-        unmasked = INLINE_CODE_SPAN.sub("", line)
-        tags = list(DETAILS_TAG.finditer(unmasked))
-        if tags:
-            flush()
-            for tag in tags:
-                if tag.group(1) == "/":
-                    if details_stack:
-                        details_stack.pop()
-                else:
-                    attrs = tag.group(2) or ""
-                    details_stack.append(not bool(DETAILS_OPEN_ATTR.search(attrs)))
-        if DETAILS_SHELL_LINE.fullmatch(unmasked):
-            flush()
             continue
         if image_spans(line):
             flush()
@@ -274,10 +287,8 @@ def sections_from(text: str, scanner) -> list[Section]:
         pending.append((number, line, block_kind))
     flush()
     if fence:
-        opening, language, is_collapsed = fence
-        sections[-1].blocks.append(
-            Block("code", opening, len(lines), "\n".join(fence_body), language, collapsed=is_collapsed)
-        )
+        opening, language = fence
+        sections[-1].blocks.append(Block("code", opening, len(lines), "\n".join(fence_body), language))
     return [section for section in sections if section.blocks]
 
 
@@ -391,14 +402,7 @@ def analyze(text: str, scanner, config: dict | None = None) -> dict:
         prose = [b for b in section.blocks if b.kind in {"paragraph", "list"}]
         visuals = sum(b.kind == "visual" for b in section.blocks)
         tables = sum(b.kind == "table" for b in section.blocks)
-        has_primary_code = any(
-            b.kind == "code" and not b.collapsed and any(line.strip() for line in b.text.splitlines())
-            for b in section.blocks
-        )
-        primary_code_blocks = [
-            b for b in section.blocks
-            if b.kind == "code" and (not b.collapsed or not has_primary_code)
-        ]
+        primary_code_blocks = [b for b in section.blocks if b.kind == "code"]
         measurement = {
             "section": section.title, "line": section.start, "end_line": section.end,
             "prose_chars": sum(visible_chars(b.text) for b in prose),
@@ -565,3 +569,232 @@ def review_errors(document: dict, report: dict | None, text: str) -> list[str]:
                 or not complete_evidence(quote, lines[line - 1])):
             errors.append(f"RDG002 {ident} 证据需引用候选范围内当前原文的完整语句或记录行，不能仅截取词语")
     return errors
+
+
+def _norm_lang(language: str) -> str:
+    head = language.strip().lower().split()[0] if language.strip() else ""
+    return head
+
+
+def _lang_family(language: str) -> str:
+    norm = _norm_lang(language)
+    return BURDEN_LANG_FAMILY.get(norm, norm)
+
+
+def _nonempty_lines(block: Block) -> int:
+    return sum(bool(line.strip()) for line in block.text.splitlines())
+
+
+def _substantive_code_counter(text: str) -> Counter[str]:
+    counts: Counter[str] = Counter()
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or COMMENT_ONLY_LINE.match(stripped) or TRIVIAL_CODE_LINE.fullmatch(stripped):
+            continue
+        counts[stripped] += 1
+    return counts
+
+
+def _defined_symbols(text: str) -> set[str]:
+    symbols: set[str] = set()
+    for line in text.splitlines():
+        match = DEF_SIGNATURE.match(line)
+        if match:
+            symbols.add(match.group(1))
+    return symbols
+
+
+def _nearby_source_paths(lines: list[str], start_line: int, window: int = 8) -> set[str]:
+    low = max(1, start_line - window)
+    paths: set[str] = set()
+    for idx in range(low, start_line):
+        for match in SOURCE_PATH_MENTION.finditer(lines[idx - 1]):
+            paths.add(match.group(1).lower())
+    return paths
+
+
+def _parse_burden_ignores(lines: list[str]) -> tuple[dict[int, tuple[set[str], str, int]], list[tuple[str, int, str, str]], tuple[str, int] | None]:
+    """Parse explicit burden-gate-ignore comments.
+
+    Returns:
+      - block_ignores: mapping target block start line -> (rules, reason, comment_line)
+      - warnings: invalid ignore comment warnings
+      - doc_rd201_ignore: (reason, comment_line) if RD201 is ignored at document level
+    """
+    block_ignores: dict[int, tuple[set[str], str, int]] = {}
+    warnings: list[tuple[str, int, str, str]] = []
+    doc_rd201_ignore: tuple[str, int] | None = None
+    total = len(lines)
+    for idx, line in enumerate(lines, 1):
+        match = BURDEN_IGNORE_COMMENT.match(line)
+        if not match:
+            continue
+        attrs = dict(BURDEN_IGNORE_ATTR.findall(match.group(1)))
+        raw_rules = [item.strip().upper() for item in attrs.get("rules", "").split(",") if item.strip()]
+        reason = attrs.get("reason", "").strip()
+        if not raw_rules or any(r in {"ALL", "*"} or r not in BURDEN_HARD_RULES for r in raw_rules):
+            warnings.append((
+                "WARN", idx, "阅读负担闸门",
+                "burden-gate-ignore 仅接受具体规则编号（RD201/RD202/RD203/RD204/RD205），不支持 ALL 或未知规则；该标记未生效",
+            ))
+            continue
+        if not reason:
+            warnings.append((
+                "WARN", idx, "阅读负担闸门",
+                "burden-gate-ignore 缺少非空 reason 说明；该标记未生效",
+            ))
+            continue
+        rule_set = set(raw_rules)
+        if "RD201" in rule_set and doc_rd201_ignore is None:
+            doc_rd201_ignore = (reason, idx)
+        # Find the immediately following fenced code block or HTML details/summary tag (skipping only blank lines).
+        target_line = idx + 1
+        while target_line <= total and not lines[target_line - 1].strip():
+            target_line += 1
+        if target_line <= total and (
+            re.match(r"^\s*(?:`{3,}|~{3,})", lines[target_line - 1])
+            or DETAILS_OPEN_TAG.search(lines[target_line - 1])
+            or DETAILS_CLOSE_TAG.search(lines[target_line - 1])
+            or SUMMARY_TAG.search(lines[target_line - 1])
+        ):
+            prev = block_ignores.get(target_line)
+            if prev:
+                block_ignores[target_line] = (prev[0] | rule_set, f"{prev[1]}；{reason}", idx)
+            else:
+                block_ignores[target_line] = (rule_set, reason, idx)
+    return block_ignores, warnings, doc_rd201_ignore
+
+
+def check_burden_gates(text: str, scanner, config: dict | None = None) -> list[tuple[str, int, str, str]]:
+    """Enforce hard anti-bloat reading-burden gates (RD201-RD205).
+
+    RD205 bans raw <details>/<summary> collapsible HTML tags in prose because target
+    readers and live coding notes expose raw tags and break scanability. All code blocks
+    are counted directly in the reading path.
+    """
+    text = normalized_source(text)
+    policy = sensitivity(config or {})
+    lines = text.splitlines()
+    sections = sections_from(text, scanner)
+    block_ignores, findings, doc_rd201_ignore = _parse_burden_ignores(lines)
+
+    primary_blocks: list[tuple[Section, Block, int]] = []
+    for section in sections:
+        for block in section.blocks:
+            if block.kind != "code":
+                continue
+            nonempty = _nonempty_lines(block)
+            if nonempty > 0:
+                primary_blocks.append((section, block, nonempty))
+
+    def record_or_ignore(rule: str, line: int, detail: str, *, allow_doc_ignore: bool = False):
+        ignored = block_ignores.get(line)
+        if ignored and rule in ignored[0]:
+            findings.append(("INFO", line, "阅读负担闸门", f"{rule} 已按显式例外豁免：{ignored[1]}"))
+            return
+        if allow_doc_ignore and rule == "RD201" and doc_rd201_ignore is not None:
+            findings.append(("INFO", line, "阅读负担闸门", f"RD201 已按显式例外豁免：{doc_rd201_ignore[0]}"))
+            return
+        findings.append(("ERROR", line, "阅读负担闸门", detail))
+
+    # RD205: ban raw <details>/<summary> HTML tags outside fences, comments and inline code
+    in_details = False
+    for number, line, kind, _ in scanner(lines, normalized=True):
+        if kind != "text":
+            continue
+        unmasked = INLINE_CODE_SPAN.sub("", line)
+        has_open = bool(DETAILS_OPEN_TAG.search(unmasked))
+        has_close = bool(DETAILS_CLOSE_TAG.search(unmasked))
+        has_summary = bool(SUMMARY_TAG.search(unmasked))
+        if has_open:
+            record_or_ignore(
+                "RD205", number,
+                "RD205 禁止在正文使用 <details>/<summary> 折叠标签（带敲与目标站点下会裸露标签且影响阅读）；"
+                "请改用带锚点的局部增量代码或关键字段节选，完整对照指向配套源码或 Release",
+            )
+            if not has_close:
+                in_details = True
+        elif has_close:
+            if in_details:
+                in_details = False
+            else:
+                record_or_ignore(
+                    "RD205", number,
+                    "RD205 正文出现未允许的 </details> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+                )
+        elif has_summary and not in_details:
+            record_or_ignore(
+                "RD205", number,
+                "RD205 禁止在正文使用 <summary> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+            )
+
+    # RD202 (giant data/output wall) & RD203 (giant inline shell script) & RD204 (repeated full-file paste)
+    seen_source_blocks: list[tuple[Block, str, Counter[str], set[str], set[str]]] = []
+    for _, block, nonempty in primary_blocks:
+        lang = _norm_lang(block.language)
+        if lang in BURDEN_DATA_LANGUAGES and nonempty >= BURDEN_MAX_DATA_LINES:
+            record_or_ignore(
+                "RD202", block.start,
+                f"RD202 主阅读流单个 {lang} 数据/输出块达 {nonempty} 行（上限 {BURDEN_MAX_DATA_LINES - 1} 行）；"
+                "改为展示 10～25 行关键字段节选或紧凑结构并说明核对重点，完整数据指向仓库配套文件",
+            )
+        elif lang in BURDEN_SHELL_LANGUAGES and nonempty >= BURDEN_MAX_SHELL_LINES:
+            record_or_ignore(
+                "RD203", block.start,
+                f"RD203 主阅读流单个 {lang} 终端命令块达 {nonempty} 行（上限 {BURDEN_MAX_SHELL_LINES - 1} 行）；"
+                "精简内联脚本或拆成短命令/独立脚本文件，避免整屏命令墙",
+            )
+        elif lang not in BURDEN_NON_SOURCE_LANGUAGES and nonempty >= BURDEN_REPEAT_MIN_LINES:
+            family = _lang_family(lang)
+            counter = _substantive_code_counter(block.text)
+            symbols = _defined_symbols(block.text)
+            paths = _nearby_source_paths(lines, block.start)
+            matched_prev: tuple[Block, float, bool] | None = None
+            curr_total = sum(counter.values())
+            for prev_block, prev_family, prev_counter, prev_symbols, prev_paths in seen_source_blocks:
+                if prev_family != family:
+                    continue
+                denom = min(sum(prev_counter.values()), curr_total)
+                if denom < 10:
+                    continue
+                shared = sum((prev_counter & counter).values())
+                ratio = shared / denom
+                same_path = bool(paths and prev_paths and (paths & prev_paths))
+                shared_sym = bool(symbols and prev_symbols and (symbols & prev_symbols))
+                if (shared >= 15 and ratio >= 0.55) or (same_path and shared_sym and shared >= 10 and ratio >= 0.35):
+                    matched_prev = (prev_block, ratio, same_path)
+                    break
+            if matched_prev is not None:
+                prev_block, ratio, same_path = matched_prev
+                same_hint = "指向同一源码文件且" if same_path else ""
+                record_or_ignore(
+                    "RD204", block.start,
+                    f"RD204 主阅读流重复展示完整源码（{same_hint}与 L{prev_block.start} 代码块重合约 {round(ratio * 100)}%）；"
+                    "后续演进请改用带前后上下文锚点的局部增量代码块，完整文件对照指向配套源码或 Release",
+                )
+            seen_source_blocks.append((block, family, counter, symbols, paths))
+
+    # RD201: aggregate primary long-code-wall budget across the entire document
+    long_blocks = [(b, ne) for _, b, ne in primary_blocks if ne >= policy["code_lines"]]
+    total_primary_lines = sum(ne for _, _, ne in primary_blocks)
+    if len(long_blocks) > BURDEN_MAX_LONG_BLOCKS or total_primary_lines > BURDEN_MAX_PRIMARY_CODE_LINES:
+        reasons = []
+        trigger_line = primary_blocks[-1][1].start if primary_blocks else 1
+        if len(long_blocks) > BURDEN_MAX_LONG_BLOCKS:
+            reasons.append(f"主阅读流长代码块（>={policy['code_lines']} 行）达 {len(long_blocks)} 个（上限 {BURDEN_MAX_LONG_BLOCKS} 个）")
+            trigger_line = long_blocks[BURDEN_MAX_LONG_BLOCKS][0].start
+        if total_primary_lines > BURDEN_MAX_PRIMARY_CODE_LINES:
+            reasons.append(f"主阅读流非空代码/记录累计 {total_primary_lines} 行（上限 {BURDEN_MAX_PRIMARY_CODE_LINES} 行）")
+            running = 0
+            for _, b, ne in primary_blocks:
+                running += ne
+                if running > BURDEN_MAX_PRIMARY_CODE_LINES:
+                    trigger_line = min(trigger_line, b.start) if len(long_blocks) > BURDEN_MAX_LONG_BLOCKS else b.start
+                    break
+        record_or_ignore(
+            "RD201", trigger_line,
+            "RD201 " + "，且".join(reasons) + "；请精简冗余代码/示例，改用局部增量代码或关键字段节选（完整对照指向配套文件或 Release），或拆分课节",
+            allow_doc_ignore=True,
+        )
+
+    return findings

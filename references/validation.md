@@ -90,7 +90,7 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 ## 规则定位
 
 - 文风、配置与扫描范围：[禁用词与配置](banned-phrases.md)。默认中性陈述，项目人称约定优先；配置不能关闭明确不可豁免的规则。
-- 长代码、段落、状态和数值候选、开头记录：[阅读负担](reading-burden.md)。测量值只提示复核，不按长度自动裁决。
+- 长代码、段落、状态和数值候选、开头记录，以及防劝退硬闸门（RD201–RD205，含禁止 `<details>` 折叠标签）：[阅读负担](reading-burden.md)。RD101–RD104 仅提示复核，RD201–RD205 在草稿级和验收级均报机械 ERROR。
 - 函数用途 docstring、版本 API、路由说明、读写事务和业务错误分层：[Python 检查规则](python-gates.md)。
 - 实现代码的必要注释与 COM201：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
 - 前端（React／Vue）、Java、MySQL：[前端](frontend-tutorials.md)、[Java](java-tutorials.md)、[SQL](sql-tutorials.md)各自维护约定与机械边界。
