@@ -12,26 +12,26 @@
 **改写红线（先守后改）**：
 - 保留原义、技术限定词、成立条件、否定与版本／环境边界；有定义或确定代码支持时，不机械弱化成「可能 / 未必」。
 - 保留「函数返回……」「脚本报 ERROR」等主体真实执行该动作的技术主语。
-- 准确清楚或已认可的表达不为润色重写；局部任务只核对受影响段落及前后衔接。
+- 局部修订边界与改后回读范围遵循[结构参考](structure-template.md#技术说明与局部修订)；下方示例均为**语境复核线索**，不凭命中字面机械必改。
 
 ### 1. 开头、称呼与合稿衔接
 
-- **避免同义双起手，场景动作补真实动机**：不要先泛泛铺垫「平时……往往会碰壁」，再另起一句「假设你在……」重复开场。不强制每篇都用场景开头；若用场景开头，合并为一次具体起手并交代合理动机（如「假设团队准备发版，但忘记了流程细节，于是直接去问大模型……」，避免「有现成文档为何不看」的逻辑断层）。
+- **避免同义双起手，场景动作补真实动机**：不要先泛泛铺垫「平时……往往会碰壁」，再另起一句「假设你在……」重复开场。不强制每篇都用场景开头；若用场景开头，合并为一次具体起手并交代合理动机（如「假设团队准备发版，但忘记了流程细节，于是直接去问大模型……」）。
 - **业务称呼前后统一**：同一对象在同语境下不无故改称（如语料已定为「规范文档」就不混称「笔记」）；切换到读者个人资料等新对象时先显式交代再换称呼。
-- **多处局部润色后必整段通读**：合并多方修改后从头顺读整段，检查前后指代是否悬空（如前文未提问题却冒出「把这个问题抛给大模型」）；出现句间割裂时直接整段重写，并连带回读相邻段落。
+- **多处局部润色后防缝合悬空指代**：合并多方修改后从头顺读整段，优先修复悬空指代（如前文未提问题却冒出「把这个问题抛给大模型」）与断层衔接；仅在整段句间割裂时才整段重写，再按[通读与回读](structure-template.md#通读与可读性复核)复核前后段。
 
 ### 2. 英文直译腔与生硬用词
 
-- **英文动词与短语直译**（换成中文自然表达，同时保持原有衡量维度）：
+- **英文动词与短语直译**（换成中文自然表达，同时保持原有衡量维度与确定性）：
 
-| 英文原意 | 典型直译腔 | 地道中文改法 |
+| 英文原意 | 典型直译腔 | 地道中文参考 |
 | --- | --- | --- |
 | `grows` | 项目长到多大 | 项目规模变大 / 越做越大 |
 | `walk through` | 走一遍代码流程 | 过一遍流程 |
 | `slip back into` | 滑回自由发挥 | 又开始自由发挥 |
 | `experience this thing` | 感受……这件事 | 体会一下……是什么意思 |
 | `respect the structure` | 尊重文档原本的结构 | 沿用文档原有的结构 |
-| `real projects will...` | 真实项目会…… | 实际项目中通常会…… |
+| `real projects will...` | 真实项目会…… | 实际项目中会…… / 通常会……（按原文确定性保留） |
 
 - **避伪接地气词与陈词混搭**：不用「攒规范 / 攒笔记」「压根」「齐活」「掀开核心面纱」等生硬口语或套话，改为「沉淀下来的规范 / 平时记的笔记」「根本」「凑齐 / 准备就绪」「看清背后的原理」。
 
@@ -39,16 +39,16 @@
 
 - **防过度拟人**：不把模型输出写成不可证实的内心认知（「读完确认后才选择拒答」「忘了标编号」「忍不住自由发挥」），改陈述可观察的输入与结果（「参考片段里没有该信息，模型按要求给出了拒答」「模型没有标出任何编号」「模型又开始自由发挥」）。
 - **边界概括慎用易说反成语**：概括校验或防护能力时，用直白限定句说清拦什么、放什么（不把「仅拦未传入编号」误写成「拦住张冠李戴的假编号」，直写「只能发现回答中出现了本次未传入的片段编号」）。
-- **数字与时间口径对齐**：核对小标题、正文、流程图、代码块与结尾的步骤数、行数范围（局部增量与完整文件行数须各自标明口径）以及同一场景的时间词（删去与「周五下午」冲突的冗余「今天」）。
+- **数字与时间口径对齐**：核对小标题、正文、流程图、代码块与结尾的步骤数、行数范围（局部增量与完整文件行数须各自标明口径）；检查同一场景的时间词是否矛盾（如非周五却同时写「今天」与「周五下午」时删去冗余时间词）。
 - **收紧无依据断言与不对等比较**：缺少充分依据时收紧绝对断言（「不会正好说出」→「未必会说出」）；对比或对齐两端保持同类对象（「让文档内容与下一节保持一致」→「让示例恢复原状，方便继续下一节」）。
 
 ### 4. 搭配、括号与断句硬伤
 
-| 类别 | 典型反例 | 处理原则 |
+| 类别 | 典型复核线索 | 处理原则 |
 | --- | --- | --- |
 | 伪并列 | 「攒了一堆团队规范或个人笔记」 | 拆开并列或换动词，确保动词对每个宾语都自然成立 |
 | 近义词撞车 / 短距同字绕口 | 「随手问」紧接「随口问」；「把分工分清楚」「切分是否切散」；单句连用 4 个「接近」 | 换角度表述或合并删重（如「理清各自职责」「是否把完整意思切碎」） |
-| 量词与主谓动宾错配 | 「一家团队」「三道问题」「`sorted()` 读取目录」「结果都会打印……」「第一题能找到原句」 | 核对量词并只修主语未真实执行动作的错配（如「一个团队」「三个问题」「按文件名排序后读取」「终端都会打印出……」「第一个问题能在原文里找到对应句子」） |
+| 量词与主谓动宾错配 | 「一家团队」「三道问题」（非习题语境）、「`sorted()` 读取目录」「结果都会打印……」「第一题能找到原句」 | 核对量词并只修主语未真实执行动作的错配（如「一个团队」「三个问题」「按文件名排序后读取」「终端都会打印出……」「第一个问题能在原文里找到对应句子」） |
 | 长括号插入语劈开主干 | 主谓之间夹 20 字以上括注（常见于 `which ...` 从句硬译） | 拆成独立短句或挪到句末补充，保持主干顺读 |
 | 括号举例语法层级混用 | `拿问句里的词（如 find_by_keyword("上线")）` | 括号内举例与前文中心词保持同一层级（如「拿问句里的词（如「上线」）」或「调用检索函数（如 `find_by_keyword("上线")`）」） |
 | 断句歧义 / 易混术语 | 「要求标注出处与依据不足时拒答」「没写到时」；用「模型微调」指代「模型版本不同」 | 用标点或拆句明确边界；回到技术事实核对术语 |
@@ -59,41 +59,56 @@
 
 ### 首选：`opencode run`（Windows 非交互避坑）
 
-- **参数语义**：`--pure` 关闭外部插件，`--dir <干净空目录>` 避开当前项目目录及项目级 `AGENTS.md`（不承诺屏蔽全局规则；请新建专用空目录，不要直接把含杂文件的 `%TEMP%` 当空目录）。
+- **参数语义**：`--pure` 关闭外部插件，`--dir <唯一空目录>` 避开当前项目目录及项目级 `AGENTS.md`（不承诺屏蔽全局规则；每次创建唯一空目录，避免复用残留文件目录）。
 - **3 条 Windows 必避坑点**：
   1. **提示词放在 `-f <文件路径>` 之前**：`-f` 是数组参数，放前面会吞掉后续参数；
-  2. **非交互必须提供 stdin EOF**：无管道输入时用 `cmd /c "... < NUL"` 闭流，否则进程会等待 stdin 挂死；
-  3. **勿向 `cmd /c` 直接传多行提示词**：`cmd /c` 遇换行即截断，会丢弃首行后的 `-f` 与 `< NUL`。多行模板改用参数数组直调（如 Python `subprocess.run(..., stdin=subprocess.DEVNULL)`）或通过 UTF-8 管道自然闭流。
+  2. **非 TTY 且保持打开的 stdin 需提供 EOF**：无管道输入时用 `cmd /c "... < NUL"` 闭流，否则非交互进程会持续等待 stdin 到 EOF；
+  3. **勿向 `cmd /c` 传多行提示词，且 Python 直调须定位原生 `.exe`**：`cmd /c` 遇换行即截断；而 npm 安装的 OpenCode 在 PATH 中通常是 `opencode.cmd`，Python `subprocess.run(["opencode", ...])`（无 `shell=True`）会报 `WinError 2`，须指向定位到的原生 `opencode.exe` 绝对路径。
 
 ```powershell
-# 单行提示词：通过 cmd /c + < NUL 闭流（提示词必须在 -f 之前）
-$cleanDir = Join-Path $env:TEMP "opencode-blind-empty"
-New-Item -ItemType Directory -Force -Path $cleanDir | Out-Null
-cmd /c "opencode run -m opencode-go/kimi-k3.1-pro --variant high --pure --dir `"$cleanDir`" `"用纯读者视角审查附件中文表达与逻辑语感，保留「……」与加粗和代码，分A类必改和B类润色逐条输出，无问题写无此类问题`" -f `"D:\abs\path\note.md`" < NUL"
+# 单行提示词：新建唯一空目录并通过 cmd /c + < NUL 闭流（提示词必须在 -f 之前）
+$cleanDir = Join-Path $env:TEMP ("opencode-blind-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $cleanDir | Out-Null
+try {
+    cmd /c "opencode run -m opencode-go/kimi-k3.1-pro --variant high --pure --dir `"$cleanDir`" `"用纯读者视角审查附件中文表达与逻辑语感，保留「……」与加粗和代码，分A类必改和B类润色逐条输出，无问题写无此类问题`" -f `"D:\abs\path\note.md`" < NUL"
+} finally {
+    Remove-Item -Recurse -Force $cleanDir -ErrorAction SilentlyContinue
+}
 ```
 
 ```python
-# 多行模板：直接传参数数组并关闭 stdin，避免 cmd /c 换行截断
-import subprocess
-subprocess.run(
-    ["opencode", "run", "-m", "opencode-go/kimi-k3.1-pro", "--variant", "high",
-     "--pure", "--dir", clean_dir, prompt_text, "-f", note_path],
-    stdin=subprocess.DEVNULL, check=True,
-)
+# 多行模板：使用已定位的原生 opencode.exe 绝对路径 + 参数数组并关闭 stdin，避免 cmd /c 换行截断与 WinError 2
+import subprocess, tempfile
+opencode_exe = r"C:\path\to\native\opencode.exe"
+prompt_text = open(r"D:\abs\path\fluency-prompt.txt", encoding="utf-8").read()
+note_path = r"D:\abs\path\note.md"
+with tempfile.TemporaryDirectory(prefix="opencode-blind-") as clean_dir:
+    subprocess.run(
+        [opencode_exe, "run", "-m", "opencode-go/kimi-k3.1-pro", "--variant", "high",
+         "--pure", "--dir", clean_dir, prompt_text, "-f", note_path],
+        stdin=subprocess.DEVNULL, check=True,
+    )
 ```
 
 ### 备选：`dsh`（DeepSeek Harness）PowerShell 管道示例
 
+优先使用 PowerShell 7（默认 UTF-8 出站管道）；在 Windows PowerShell 5.1 下须显式设置并恢复 `$OutputEncoding`，否则中文经管道传出会乱码。只读审稿在工具层禁写时显式加 `--permission-mode read-only`：
+
 ```powershell
-# <dsh-cmd> 替换为本机 dsh 可执行路径；切到无 AGENTS.md 的干净空目录，通过 UTF-8 管道送入模板与单篇正文
-$cleanDir = Join-Path $env:TEMP "dsh-blind-empty"
-New-Item -ItemType Directory -Force -Path $cleanDir | Out-Null
+# <dsh-cmd> 替换为本机 dsh 可执行路径；新建唯一空目录，确保 UTF-8 管道输出
+$cleanDir = Join-Path $env:TEMP ("dsh-blind-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $cleanDir | Out-Null
+$promptText = Get-Content -Raw -Encoding utf8 "D:\abs\path\fluency-prompt.txt"
 $body = Get-Content -Raw -Encoding utf8 "D:\abs\path\note.md"
+$prevOutEnc = $OutputEncoding
 Push-Location $cleanDir
 try {
-    ($promptText + "`n`n--- 待审正文 ---`n" + $body) | & "<dsh-cmd>" --profile headless --approval-policy never -
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    ($promptText + "`n`n--- 待审正文 ---`n" + $body) | & "<dsh-cmd>" --profile headless --permission-mode read-only --approval-policy never -
 } finally {
+    $OutputEncoding = $prevOutEnc
     Pop-Location
+    Remove-Item -Recurse -Force $cleanDir -ErrorAction SilentlyContinue
 }
 ```
 
