@@ -17,7 +17,7 @@ metadata:
 - 未定的教学顺序、课程范围、技术与业务行为交作者选择；文档任务不自动授权改源码、提交、推送、发布或外发。
 - 正文只保留理解、操作和判断结果需要的信息，不写制作、审查或交付记录；逐句核对必要性。
 - 新手先看懂要解决的问题、具体输入输出及数据交接，再理解设计；本节新出现的非常规写法、库参数与设计差异须就近点明，不以术语定义、代码跑通或报告齐全代替讲解。
-- 保留当前必要实现及权限、数据完整性保护；不为未来可能需要增加机制，不凭「最佳实践」擅改既定方案。
+- 保留当前必要实现及权限、数据完整性保护；不为假想或未来需求增加机制、防御或默认值兜底，不为表面整洁拆出无独立职责的单次调用辅助函数或中间层，不凭「最佳实践」擅改既定方案。
 - 名称与强调统一用「……」，代码增量标记也用「新增」；保留语法引号和原样引用。正文最高H2。案例首述区分真实、引用、构造与推演，不泄漏敏感信息。
 - 指代数据库表主键的值及引用该主键的外键值时，用「评价 ID」「商品 ID」等写法，正文、图解、示例注释和输出用语一致。保留订单号、商品编码、序号等业务用语及实际界面标签。
 
@@ -48,7 +48,7 @@ metadata:
 | Python代码 | [通用写法](references/python-tutorials.md#通用代码写法)；环境命令、HTTP参数、日志按该文件独立小节读取；CRUD分层与统一响应按需读[Web API约定](references/python-web-api.md)；[机械闸门细节](references/python-gates.md)在诊断命中项或使用例外时读取 |
 | Java／前端（React·Vue）／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
-| 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断 |
+| 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断，也不超出当前任务与课节范围强加非必要机制 |
 | 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；按[图型制作](references/diagrams.md#图型与制作)判断是否需要 `technical-diagrams` 技能，并按[渲染交付](references/diagrams.md#渲染与交付)核对 |
 
 ## 验证与交付
