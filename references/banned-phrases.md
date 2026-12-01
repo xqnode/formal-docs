@@ -99,7 +99,7 @@
 
 ## 项目配置 `.formal-docs.json`
 
-Python 官方写法闸门默认启用。Pydantic/SQLAlchemy 版本配置及逐规则例外见 [Python 与框架闸门](python-gates.md)，不能用 `allow_line_patterns` 关闭代码检查。
+Python 官方写法闸门默认启用。Pydantic/SQLAlchemy 版本配置及逐规则例外见 [Python 与框架闸门](python-gates.md)，不能用 `allow_line_patterns` 关闭代码检查。阅读负担灵敏度（`reading_burden`）与受控短折叠块配置（`allow_details`）见[阅读负担闸门](reading-burden.md#防劝退硬闸门rd201rd205)。
 
 通常放在项目根目录；脚本会从文档目录向上查找最近的配置文件。也可通过 `--config` 指定；指定后只读取该配置，不再自动发现其他配置。
 

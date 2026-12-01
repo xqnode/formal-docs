@@ -11,7 +11,10 @@ import tempfile
 import unittest
 
 from scripts.check_notes import check_file, load_rules, markdown_lines
-from scripts.reading_burden import analyze, check_burden_gates, document_report, report_template, review_errors
+from scripts.reading_burden import (
+    analyze, check_burden_gates, check_prose_readability,
+    document_report, report_template, review_errors,
+)
 
 
 LONG_RECORD = "## 请求追踪\n\n完整记录用于查阅，可以按字段定位。\n\n```json\n{\n" + ",\n".join(
@@ -577,6 +580,335 @@ class BurdenHardGateTests(unittest.TestCase):
                 res = check_burden_gates(doc, markdown_lines)
                 self.assertTrue(any(lvl == "WARN" for lvl, _, _, _ in res))
                 self.assertTrue(any(lvl == "ERROR" and "RD202" in msg for lvl, _, _, msg in res))
+
+    def test_rd205_allows_paired_os_tabs_and_fixes_nested_details_stack(self):
+        os_tabs = (
+            "## 安装 Python\n\n"
+            "<details>\n<summary>Windows</summary>\n\n下载安装管理器。\n\n</details>\n\n"
+            "<details>\n<summary>macOS</summary>\n\n打开 pkg 安装。\n\n</details>\n\n"
+            "<details>\n<summary>Linux</summary>\n\n```bash\nsudo apt install python3\n```\n\n</details>\n"
+        )
+        self.assertEqual(check_burden_gates(os_tabs, markdown_lines), [])
+
+        # Nested unauthorized <details> inside Windows must only flag inner L5, not outer closing tag L9.
+        nested = (
+            "## 安装 Python\n\n"
+            "<details>\n<summary>Windows</summary>\n\n"
+            "<details>\n<summary>传统安装包</summary>\n\n勾选 PATH。\n\n</details>\n\n"
+            "</details>\n\n"
+            "<details>\n<summary>macOS</summary>\n\n打开 pkg。\n\n</details>\n"
+        )
+        nested_findings = check_burden_gates(nested, markdown_lines)
+        rd205_lines = [ln for lvl, ln, _, msg in nested_findings if lvl == "ERROR" and "RD205" in msg]
+        self.assertEqual(rd205_lines, [6])
+
+        # Isolated single Windows tab, open attribute, <pre>, duplicate <summary>, unclosed <details>,
+        # or large code wall inside OS tab must ALL still fail RD205.
+        long_code = "```bash\n" + "\n".join(f"echo step_{i}" for i in range(16)) + "\n```"
+        two_medium = "\n\n".join(
+            "```bash\n" + "\n".join(f"echo m_{j}_{i}" for i in range(14)) + "\n```"
+            for j in range(2)
+        )
+        bad_cases = (
+            ("isolated-single", "## 安装\n\n<details>\n<summary>Windows</summary>\n\n孤立标签。\n\n</details>\n", [3]),
+            (
+                "nested-os-only",
+                "## 安装\n\n<details>\n<summary>Windows</summary>\n\n<details>\n<summary>Linux</summary>\n\nok\n\n</details>\n\n</details>\n",
+                [3, 6],
+            ),
+            (
+                "invalid-sibling-drops-group",
+                f"## 安装\n\n<details>\n<summary>Windows</summary>\n\n{long_code}\n\n</details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 27],
+            ),
+            (
+                "two-medium-blocks",
+                f"## 安装\n\n<details>\n<summary>Windows</summary>\n\n{two_medium}\n\n</details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 42],
+            ),
+            (
+                "open-attr",
+                "## 安装\n\n<details open>\n<summary>Windows</summary>\n\nok\n\n</details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 10],
+            ),
+            (
+                "same-line-pre",
+                "## 安装\n\n<details><summary>Windows</summary><pre>echo 1</pre></details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 5],
+            ),
+            (
+                "duplicate-summary",
+                "## 安装\n\n<details>\n<summary>Windows</summary>\n\n<summary>展开</summary>\n\n</details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 6, 10],
+            ),
+            (
+                "trailing-close-summary",
+                "## 安装\n\n<details>\n<summary>Windows</summary></summary>\n\nok\n\n</details>\n\n"
+                "<details>\n<summary>macOS</summary>\n\nok\n\n</details>\n",
+                [3, 4, 10],
+            ),
+            (
+                "comment-followed-by-details",
+                "## 说明\n\n<!-- 备注 --> <details><summary>展开</summary>内容</details>\n",
+                [3],
+            ),
+            ("unclosed", "## 安装\n\n<details>\n<summary>Windows</summary>\n\n未闭合。\n", [3]),
+        )
+        for name, bad, expected_lines in bad_cases:
+            with self.subTest(case=name):
+                res = check_burden_gates(bad, markdown_lines)
+                got_lines = sorted(ln for lvl, ln, _, msg in res if lvl == "ERROR" and "RD205" in msg)
+                self.assertEqual(got_lines, expected_lines, res)
+
+        # Inline HTML comments, summary comments, and multi-line backtick code spans must not misfire.
+        safe_cases = (
+            "## 说明\n\n正文 <!-- <details> --> 与 `<details>` 示例。\n",
+            "## 说明\n\n跨行反引号 `<details>\n</details>` 示例。\n",
+            "## 安装\n\n<details>\n<summary>Windows<!-- 备注 --></summary>\n\nok\n\n</details>\n\n"
+            "<details>\n<summary>Linux</summary>\n\nok\n\n</details>\n",
+        )
+        for safe_doc in safe_cases:
+            with self.subTest(safe_doc=safe_doc[:40]):
+                self.assertEqual(check_burden_gates(safe_doc, markdown_lines), [])
+
+    def test_rd205_allow_details_config_validation_and_anchoring(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root / "data" / "foundations" / "python" / "lessons" / "01.md"
+            other = root / "src" / "db" / "content" / "ekb" / "01.md"
+            cfg = {
+                "allow_details": [
+                    {
+                        "paths": ["data/foundations/python/lessons/01.md"],
+                        "sections": ["^常见错误$"],
+                        "max_code_lines": 1,
+                    },
+                    {
+                        "paths": ["data/foundations/python/lessons/*.md"],
+                        "sections": ["^安装 Python$"],
+                        "summaries": ["^如果你下载的是传统 \\.exe 安装包$"],
+                        "max_code_lines": 1,
+                    },
+                ],
+            }
+            good = (
+                "# 标题\n\n## 安装 `Python`\n\n"
+                "<details>\n<summary>如果你下载的是传统 .exe 安装包</summary>\n\n勾选 PATH。\n\n</details>\n\n"
+                "## 常见错误\n\n"
+                "<details>\n<summary>找不到 `main.py`</summary>\n\n检查工作目录。\n\n</details>\n"
+            )
+            self.assertEqual(check_burden_gates(good, markdown_lines, cfg, doc_path=target, config_dir=root), [])
+            # Legacy check_file(path, load_config(None, path), ...) must match CLI behavior when .formal-docs.json exists.
+            (root / ".formal-docs.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(good.replace("# 标题\n\n", ""), encoding="utf-8")
+            from scripts.check_notes import load_config
+            legacy_findings = check_file(target, load_config(None, target), None, load_rules())
+            self.assertFalse(any(f.level == "ERROR" for f in legacy_findings), [f.detail for f in legacy_findings])
+
+            # Relative path traversal/dotdir must NOT match anchored notes/guide.md.
+            rel_cfg = {"allow_details": {"paths": ["notes/guide.md"], "sections": ["^常见错误$"], "max_code_lines": 1}}
+            rel_doc = "## 常见错误\n\n<details>\n<summary>展开</summary>\n\n内容。\n\n</details>\n"
+            for bogus in (Path("../notes/guide.md"), Path(".notes/guide.md")):
+                self.assertTrue(any(
+                    lvl == "ERROR" and "RD205" in msg
+                    for lvl, _, _, msg in check_burden_gates(rel_doc, markdown_lines, rel_cfg, doc_path=bogus)
+                ))
+
+            # Same filename in another directory must NOT match anchored config_dir glob.
+            other_findings = check_burden_gates(good, markdown_lines, cfg, doc_path=other, config_dir=root)
+            self.assertTrue(any(lvl == "ERROR" and "RD205" in msg for lvl, _, _, msg in other_findings))
+
+            # Full-file summary or code block inside max_code_lines=1 must STILL be rejected.
+            sneaky_summary = "## 常见错误\n\n<details>\n<summary>核对完整 src/App.jsx</summary>\n\n说明。\n\n</details>\n"
+            self.assertTrue(any(
+                lvl == "ERROR" and "RD205" in msg
+                for lvl, _, _, msg in check_burden_gates(sneaky_summary, markdown_lines, cfg, doc_path=target, config_dir=root)
+            ))
+            sneaky_code = "## 常见错误\n\n<details>\n<summary>代码</summary>\n\n```python\nprint(1)\n```\n\n</details>\n"
+            self.assertTrue(any(
+                lvl == "ERROR" and "RD205" in msg
+                for lvl, _, _, msg in check_burden_gates(sneaky_code, markdown_lines, cfg, doc_path=target, config_dir=root)
+            ))
+
+            # Malformed or overly permissive allow_details configs must fail loudly.
+            bad_configs = (
+                {"allow_details": {}},
+                {"allow_details": []},
+                {"allow_details": {"paths": ["data/01.md"]}},
+                {"allow_details": {"sections": ["^常见错误$"]}},
+                {"allow_details": {"paths": ["**/*.md"], "sections": ["^常见错误$"]}},
+                {"allow_details": {"paths": ["*.md"], "sections": ["^常见错误$"]}},
+                {"allow_details": {"paths": ["data/**"], "sections": ["^常见错误$"]}},
+                {"allow_details": {"paths": ["data/01.md"], "summaries": [".+"]}},
+                {"allow_details": {"paths": ["data/01.md"], "summaries": ["^(?!.*展开完整).+"]}},
+                {"allow_details": {"paths": ["data/01.md"], "summaries": [""]}},
+                {"allow_details": {"paths": ["data/01.md"], "sections": ["^常见错误$"], "max_code_lines": 25}},
+                {"allow_details": {"paths": ["data/01.md"], "sections": ["^常见错误$"], "max_code_lines": True}},
+                {"allow_details": {"paths": ["data/01.md"], "sections": ["^常见错误$"], "enabled": True}},
+            )
+            for bad_cfg in bad_configs:
+                with self.subTest(bad_cfg=bad_cfg), self.assertRaises(ValueError):
+                    check_burden_gates("## 常见错误\n\n正文。\n", markdown_lines, bad_cfg, doc_path=target, config_dir=root)
+
+
+class ProseReadabilityTests(unittest.TestCase):
+    def run_cli(self, content: str, *options: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "note.md"
+            doc.write_text(content, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[1] / "scripts" / "check_notes.py"), str(doc), *options],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+
+    def test_rd301_flags_brick_paragraph_and_ignores_non_prose_or_urls(self):
+        brick = "## 说明\n\n" + "这是连续解释机制与边界条件的内容。" * 24 + "\n"
+        findings = check_prose_readability(brick, markdown_lines)
+        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("WARN", 3, "段落可读性")])
+        self.assertIn("RD301", findings[0][3])
+
+        # Wrapped multi-line single paragraph also triggers RD301.
+        wrapped = "## 说明\n\n" + "\n".join("连续解释同一个核心机制的细节。" * 8 for _ in range(4)) + "\n"
+        self.assertTrue(any("RD301" in msg for _, _, _, msg in check_prose_readability(wrapped, markdown_lines)))
+
+        # Normal tutorial paragraph (240 chars) and long link URL do NOT trigger RD301.
+        long_url = "https://example.com/" + "segment/" * 60
+        normal = (
+            "## 说明\n\n"
+            + "这段说明把前提、步骤和预期输出交代清楚。" * 10
+            + f" 参考 [官方接口文档]({long_url})。\n"
+        )
+        self.assertEqual(check_prose_readability(normal, markdown_lines), [])
+
+        # Non-prose containers (fences, 1-col & 2-col tables, tables without blank line, images, comments, quotes, lists, headings, Setext) are skipped.
+        long_text = "这是一段超过四百字的内容用于验证非自然段容器不会被误报。" * 20
+        non_prose = (
+            f"## {long_text}\n\n"
+            f"{long_text}\n====\n\n"
+            f"```text\n{long_text}\n```\n\n"
+            f"| 列 |\n| --- |\n| {long_text} |\n\n"
+            f"| 列1 | 列2 |\n| --- | --- |\n| {long_text} | 说明 |\n\n"
+            f"说明如下：\n| 列 |\n| --- |\n| {long_text} |\n\n"
+            f"![{long_text}](img.png)\n\n"
+            f"<!-- {long_text} -->\n\n"
+            f"> {long_text}\n\n"
+            f"- ![图](icon.png) {long_text}\n\n"
+            f"- 列表首行\n{long_text}\n"
+        )
+        self.assertEqual(check_prose_readability(non_prose, markdown_lines), [])
+
+        # Thematic break (***) splits adjacent 210-char paragraphs; mismatched table divider does not hide 400-char prose.
+        half = "这是两百一十字的普通解释段落用于验证分隔线会独立拆分段落避免合并。" * 7
+        split_by_hr = f"## 分隔\n\n{half}\n***\n{half}\n"
+        self.assertEqual(check_prose_readability(split_by_hr, markdown_lines), [])
+
+        bad_table_after_brick = "## 误判防护\n\n" + "这是连续解释机制与边界条件的内容。" * 24 + "\n| --- | --- |\n"
+        self.assertTrue(any("RD301" in msg for _, _, _, msg in check_prose_readability(bad_table_after_brick, markdown_lines)))
+
+        # Inline image inside prose text line keeps the paragraph together; bare URL stops before CJK punctuation.
+        mid_img = "## 图文同行\n\n" + "这是连续解释机制内容。" * 20 + "\n补充 ![图标](icon.png) 说明\n" + "继续解释后续内容细节。" * 20 + "\n"
+        self.assertTrue(any("RD301" in msg for _, _, _, msg in check_prose_readability(mid_img, markdown_lines)))
+
+        url_then_prose = "## 链接后正文\n\n见 https://example.org/doc。" + "这是紧跟句号后的大段说明文字。" * 28 + "\n"
+        self.assertTrue(any("RD301" in msg for _, _, _, msg in check_prose_readability(url_then_prose, markdown_lines)))
+        zh_url = "## 中文链接\n\n参考 https://zh.wikipedia.org/wiki/" + "人工智能_" * 60 + " 即可。\n"
+        self.assertEqual(check_prose_readability(zh_url, markdown_lines), [])
+
+    def test_rd302_flags_overlong_parenthesis_with_accurate_line_and_low_false_positives(self):
+        long_inner = (
+            "这里补充说明了多个背景条件与环境限制以及版本差异还有前置数据准备和权限边界与并发校验及失败回滚等关键注意要点"
+            "同时交代了配置文件与数据库表的对应关系确保读者在执行命令前不会遗漏任何前提参数"
+        )
+        self.assertGreaterEqual(len(long_inner), 80)
+        doc_cn = f"## 流程\n\n第一行说明。\n第二行主体（{long_inner}）结束。\n"
+        findings = check_prose_readability(doc_cn, markdown_lines)
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in findings], [("WARN", 4)])
+        self.assertIn("RD302", findings[0][3])
+
+        doc_ascii = f"## 流程\n\n主体({long_inner})结束。\n"
+        ascii_findings = check_prose_readability(doc_ascii, markdown_lines)
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ascii_findings], [("WARN", 3)])
+        self.assertIn("RD302", ascii_findings[0][3])
+
+        # Markdown emphasis markers (**...**) inside parens do not inflate visible char count (75 visible vs 83 raw), and multiline links keep line numbers exact.
+        bold_75 = "## 流程\n\n说明（" + "测" * 70 + "**版本**与**权限**）。\n"
+        self.assertEqual(check_prose_readability(bold_75, markdown_lines), [])
+
+        multiline_link_doc = (
+            "## 链接跨行\n\n"
+            "第一行说明 [点击\n"
+            "查看](https://example.com/path)\n"
+            f"第三行（{long_inner}）结束。\n"
+        )
+        ml_findings = check_prose_readability(multiline_link_doc, markdown_lines)
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ml_findings], [("WARN", 5)])
+
+        # Setext heading containing an 80-char paren is NOT reported as prose RD302.
+        setext_title = f"标题（{long_inner}）\n====\n\n正文。\n"
+        self.assertEqual(check_prose_readability(setext_title, markdown_lines), [])
+
+        # Nested inline code calls and stray `1)` inside Chinese parens do not break outer paren detection.
+        mixed = (
+            "## 流程\n\n"
+            "下面核对事务边界（`_write_report()` 与 `_send_alert()` 均遵循 1) 先校验白名单、2) 顺序执行 `db.flush()`，最终由外层 `action_service.execute_actions()` 统一提交并在任意一步失败时整组回滚）：\n"
+        )
+        mixed_findings = check_prose_readability(mixed, markdown_lines)
+        self.assertTrue(any(lvl == "WARN" and "RD302" in msg for lvl, _, _, msg in mixed_findings))
+
+        # Long URLs, inline code calls, images, comments, tables, and normal short parens must NOT trigger RD302.
+        safe_doc = (
+            "## 安全边界\n\n"
+            "正常附注（不超过四十字的简短提示）不会触发。\n\n"
+            "链接跳转见 [详细说明](https://docs.example.com/" + "path/" * 25 + ")。\n\n"
+            "带括号路径见 [词条](https://en.wikipedia.org/wiki/" + "Topic_" * 15 + "(disambiguation))。\n\n"
+            "参考地址（https://docs.example.com/" + "path/" * 25 + "）与 <https://docs.example.com/" + "path/" * 25 + ">。\n\n"
+            "调用 `confirm_actions(" + ", ".join(f"param_{i}=True" for i in range(12)) + ")` 即可。\n\n"
+            f"<!-- 注释里的长括号（{long_inner}）不报警 -->\n\n"
+            f"| 说明 |\n| --- |\n| 表格内（{long_inner}）不报警 |\n\n"
+            f"- 列表内（{long_inner}）不报警\n"
+        )
+        self.assertEqual(check_prose_readability(safe_doc, markdown_lines), [])
+
+    def test_rd303_flags_dense_inline_code_as_info_and_spares_normal_tutorials(self):
+        normal_13 = "## 核对\n\n" + "，".join(f"`field_{i}`" for i in range(13)) + " 依次对应返回字段。\n"
+        self.assertEqual(check_prose_readability(normal_13, markdown_lines), [])
+
+        dense_16 = "## 核对\n\n" + "，".join(f"`field_{i}`" for i in range(16)) + " 全部挤在同一自然段。\n"
+        findings = check_prose_readability(dense_16, markdown_lines)
+        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("INFO", 3, "段落可读性")])
+        self.assertIn("RD303", findings[0][3])
+
+        # Dense inline code inside table (1-col or 2-col, with or without leading prose), list, or HTML comment is ignored.
+        table_20 = (
+            "## 表格\n\n| 字段 |\n| --- |\n| " + "、".join(f"`f_{i}`" for i in range(20)) + " |\n\n"
+            "| 字段 | 含义 |\n| --- | --- |\n| " + "、".join(f"`g_{i}`" for i in range(20)) + " | 说明 |\n\n"
+            "说明如下：\n| 字段 | 含义 |\n| --- | --- |\n| " + "、".join(f"`h_{i}`" for i in range(20)) + " | 说明 |\n\n"
+            "正文可见<!-- " + "、".join(f"`c_{i}`" for i in range(16)) + " -->结束。\n"
+        )
+        self.assertEqual(check_prose_readability(table_20, markdown_lines), [])
+
+    def test_check_notes_draft_reports_rd301_rd302_rd303_without_failing_exit_code(self):
+        long_inner = (
+            "这里补充说明了多个背景条件与环境限制以及版本差异还有前置数据准备和权限边界与并发校验及失败回滚等关键注意要点"
+            "同时交代了配置文件与数据库表的对应关系确保读者在执行命令前不会遗漏任何前提参数"
+        )
+        doc = (
+            "## 检查示例\n\n"
+            + "这是连续解释机制与边界条件的内容。" * 24 + "\n\n"
+            + f"操作说明（{long_inner}）完成。\n\n"
+            + "，".join(f"`sym_{i}`" for i in range(16)) + "。\n"
+        )
+        res = self.run_cli(doc, "--draft")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("RD301", res.stdout)
+        self.assertIn("RD302", res.stdout)
+        self.assertIn("RD303", res.stdout)
 
 
 if __name__ == "__main__":

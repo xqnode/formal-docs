@@ -10,7 +10,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
 import json
-from pathlib import Path
+import os
+from pathlib import Path, PurePosixPath
 import re
 import unicodedata
 
@@ -28,6 +29,9 @@ BURDEN_MAX_PRIMARY_CODE_LINES = 320
 BURDEN_MAX_DATA_LINES = 45
 BURDEN_MAX_SHELL_LINES = 40
 BURDEN_REPEAT_MIN_LINES = 35
+PROSE_BRICK_CHARS = 400
+PROSE_PAREN_CHARS = 80
+PROSE_INLINE_CODE_SPANS = 15
 BURDEN_DATA_LANGUAGES = frozenset({
     "json", "jsonc", "yaml", "yml", "toml", "xml",
     "text", "txt", "output", "plain", "log", "csv",
@@ -72,6 +76,23 @@ INLINE_CODE_SPAN = re.compile(r"(`+)([^`]*?)\1")
 DETAILS_OPEN_TAG = re.compile(r"<details(?:\s+[^>]*)?>", re.I)
 DETAILS_CLOSE_TAG = re.compile(r"</details\s*>", re.I)
 SUMMARY_TAG = re.compile(r"</?summary(?:\s+[^>]*)?>", re.I)
+DETAILS_TOKEN_RE = re.compile(r"<(/?)(details|summary)(\s+[^>]*)?>", re.I)
+OS_TAB_SUMMARY_RE = re.compile(
+    r"^(?:Windows(?:\s*[（(][^）)]{1,24}[）)])?|macOS|Linux|macOS\s*/\s*Linux|Ubuntu(?:\s*/\s*Debian)?)$",
+    re.I,
+)
+BANNED_DETAILS_SUMMARY_RE = re.compile(
+    r"展开.{0,12}完整|完整(?:的)?\s*(?:代码|源码|文件|实现|内容|配置|脚本|输出|JSON|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)|整文件(?:替换|对照)?",
+    re.I,
+)
+PRE_TAG_RE = re.compile(r"<pre(?:\s|>|$)", re.I)
+CLEAN_DETAILS_ATTR_RE = re.compile(r'^class\s*=\s*"optional-reading"$', re.I)
+INLINE_HTML_TAG_RE = re.compile(r"</?[A-Za-z][^>\n]*>")
+OS_TAB_MAX_SINGLE_CODE_LINES = 16
+OS_TAB_MAX_TOTAL_CODE_LINES = 25
+DETAILS_MAX_INNER_NONEMPTY_LINES = 45
+ALLOW_DETAILS_MAX_CODE_CEILING = 20
+ALLOW_DETAILS_DEFAULT_MAX_CODE_LINES = 15
 _GENERIC_ATOM = (
     r"(?:已经检查过|已经检查|已检查过|已检查|已复核|已审阅|检查完成|复核完成|"
     r"未发现问题|没有问题|无问题|可以通过|通过|符合要求|无需配图|不需要配图|"
@@ -95,13 +116,9 @@ def escaped_at(text: str, position: int) -> bool:
     return (position - start) % 2 == 1
 
 
-def image_spans(text: str):
-    """Recognize explicit inline images outside literal backtick spans and escapes.
-
-    Match code delimiters by exact run length. Unmatched delimiters are literal,
-    so a genuine image following an unmatched backtick can still be recognized.
-    """
-    masked = list(text)
+def _inline_code_ranges(text: str) -> list[tuple[int, int, int, int]]:
+    """Return (span_start, inner_start, inner_end, span_end) for matched backtick code spans."""
+    ranges: list[tuple[int, int, int, int]] = []
     position = 0
     while position < len(text):
         if text[position] != "`" or escaped_at(text, position):
@@ -113,11 +130,24 @@ def image_spans(text: str):
         width = opening_end - position
         closing = next((m for m in re.finditer(r"`+", text[opening_end:]) if len(m[0]) == width), None)
         if closing:
-            end = opening_end + closing.end()
-            masked[position:end] = " " * (end - position)
-            position = end
+            inner_end = opening_end + closing.start()
+            span_end = opening_end + closing.end()
+            ranges.append((position, opening_end, inner_end, span_end))
+            position = span_end
         else:
             position = opening_end
+    return ranges
+
+
+def image_spans(text: str):
+    """Recognize explicit inline images outside literal backtick spans and escapes.
+
+    Match code delimiters by exact run length. Unmatched delimiters are literal,
+    so a genuine image following an unmatched backtick can still be recognized.
+    """
+    masked = list(text)
+    for span_start, _, _, span_end in _inline_code_ranges(text):
+        masked[span_start:span_end] = " " * (span_end - span_start)
     return [match for match in IMAGE.finditer("".join(masked)) if not escaped_at(text, match.start())]
 
 
@@ -665,15 +695,414 @@ def _parse_burden_ignores(lines: list[str]) -> tuple[dict[int, tuple[set[str], s
     return block_ignores, warnings, doc_rd201_ignore
 
 
-def check_burden_gates(text: str, scanner, config: dict | None = None) -> list[tuple[str, int, str, str]]:
+@dataclass
+class _DetailsFrame:
+    open_line: int
+    attrs: str
+    section_title: str
+    section_start: int
+    parent_open_line: int = 0
+    summary_count: int = 0
+    summary_text: str = ""
+    summary_line: int = 0
+    summary_closed: bool = False
+    in_summary: bool = False
+    summary_chunks: list[str] = field(default_factory=list)
+    extra_summary_lines: list[int] = field(default_factory=list)
+    has_pre: bool = False
+    nonempty_inner_lines: int = 0
+    close_line: int = 0
+
+
+def _compile_allow_glob(pattern: str) -> re.Pattern[str]:
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError("allow_details.paths 中的路径模式必须是非空字符串")
+    pat = pattern.strip().replace("\\", "/")
+    while pat.startswith("./"):
+        pat = pat[2:]
+    pat = pat.lstrip("/")
+    if not pat or pat in {".", ".."} or ".." in PurePosixPath(pat).parts or "**" in pat or pat[0] in {"*", "?"}:
+        raise ValueError(f"allow_details.paths 禁止空路径或全局/通配开头（含 **）：{pattern!r}")
+    parts = ["^"]
+    for ch in pat:
+        if ch == "*":
+            parts.append(r"[^/]*")
+        elif ch == "?":
+            parts.append(r"[^/]")
+        else:
+            parts.append(re.escape(ch))
+    parts.append("$")
+    flags = re.I if os.name == "nt" else 0
+    return re.compile("".join(parts), flags)
+
+
+def _compile_scoped_regex(pattern: str, field_name: str) -> re.Pattern[str]:
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError(f"{field_name} 中的匹配模式必须是非空字符串")
+    try:
+        rx = re.compile(pattern)
+    except re.error as exc:
+        raise ValueError(f"{field_name} 正则无效 {pattern!r}：{exc}") from exc
+    probes = ("a", "通用小节", "点击查看", "代码清单")
+    if rx.search("") is not None or all(rx.search(probe) is not None for probe in probes):
+        raise ValueError(f"{field_name} 禁止宽泛全匹配模式：{pattern!r}")
+    return rx
+
+
+def _parse_allow_details(config: dict, policy: dict) -> list[dict]:
+    raw = config.get("allow_details")
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        items = [raw]
+    elif isinstance(raw, list) and raw:
+        items = raw
+    else:
+        raise ValueError("allow_details 必须是非空配置对象或配置对象数组")
+
+    allowed_keys = {"paths", "sections", "summaries", "max_code_lines"}
+    max_ceiling = max(1, min(ALLOW_DETAILS_MAX_CODE_CEILING, policy["code_lines"] - 1)) if policy["code_lines"] > 1 else 1
+    parsed: list[dict] = []
+    for entry in items:
+        if not isinstance(entry, dict) or not entry:
+            raise ValueError("allow_details 每项必须是非空配置对象")
+        unknown = set(entry) - allowed_keys
+        if unknown:
+            raise ValueError("allow_details 不支持配置项：" + "、".join(sorted(unknown)))
+
+        raw_paths = entry.get("paths")
+        if not isinstance(raw_paths, list) or not raw_paths:
+            raise ValueError("allow_details 必须包含非空 paths 路径数组")
+        path_res = [_compile_allow_glob(p) for p in raw_paths]
+
+        raw_sections = entry.get("sections", [])
+        raw_summaries = entry.get("summaries", [])
+        if not isinstance(raw_sections, list) or not isinstance(raw_summaries, list):
+            raise ValueError("allow_details.sections 与 summaries 必须是字符串数组")
+        if not raw_sections and not raw_summaries:
+            raise ValueError("allow_details 必须至少指定非空 sections 或 summaries")
+        section_res = [_compile_scoped_regex(s, "allow_details.sections") for s in raw_sections]
+        summary_res = [_compile_scoped_regex(s, "allow_details.summaries") for s in raw_summaries]
+
+        max_code = entry.get("max_code_lines", min(ALLOW_DETAILS_DEFAULT_MAX_CODE_LINES, max_ceiling))
+        if isinstance(max_code, bool) or not isinstance(max_code, int) or max_code < 1 or max_code > max_ceiling:
+            raise ValueError(
+                f"allow_details.max_code_lines 必须为 1～{max_ceiling} 的整数（不得放开大段代码块）"
+            )
+        parsed.append({
+            "paths": path_res,
+            "sections": section_res,
+            "summaries": summary_res,
+            "max_code_lines": max_code,
+        })
+    return parsed
+
+
+def _path_matches_allow_details(
+    doc_path: Path | None,
+    config_dir: Path | None,
+    path_res: list[re.Pattern[str]],
+) -> bool:
+    if doc_path is None:
+        return False
+    if config_dir is not None:
+        try:
+            rel = doc_path.resolve().relative_to(config_dir.resolve()).as_posix()
+        except (OSError, ValueError):
+            return False
+    elif not doc_path.is_absolute():
+        rel = doc_path.as_posix().replace("\\", "/")
+        while rel.startswith("./"):
+            rel = rel[2:]
+        if not rel or ".." in PurePosixPath(rel).parts:
+            return False
+    else:
+        return False
+    return any(rx.match(rel) is not None for rx in path_res)
+
+
+def _clean_summary_text(raw: str) -> str:
+    stripped = INLINE_HTML_TAG_RE.sub("", raw)
+    stripped = stripped.replace("`", "")
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _replace_preserving_newlines(chunk: str) -> str:
+    return "".join("\n" if ch == "\n" else " " for ch in chunk)
+
+
+def _mask_chunk_code_and_comments(joined: str, in_comment: bool) -> tuple[str, str, bool]:
+    """Mask HTML comments and inline code spans preserving newlines and 1:1 char offsets.
+
+    Returns (code_and_comment_masked, comment_only_masked, updated_in_comment).
+    """
+    masked_chars = list(joined)
+    comment_only_chars = list(joined)
+    pos = 0
+    length = len(joined)
+    while pos < length:
+        if in_comment:
+            end = joined.find("-->", pos)
+            stop = length if end < 0 else end + 3
+            replacement = _replace_preserving_newlines(joined[pos:stop])
+            masked_chars[pos:stop] = list(replacement)
+            comment_only_chars[pos:stop] = list(replacement)
+            pos = stop
+            in_comment = end < 0
+            continue
+        if joined[pos] == "`" and not escaped_at(joined, pos):
+            opening_end = pos
+            while opening_end < length and joined[opening_end] == "`":
+                opening_end += 1
+            width = opening_end - pos
+            closing = next((m for m in re.finditer(r"`+", joined[opening_end:]) if len(m[0]) == width), None)
+            if closing:
+                span_end = opening_end + closing.end()
+                masked_chars[pos:span_end] = list(_replace_preserving_newlines(joined[pos:span_end]))
+                pos = span_end
+            else:
+                pos = opening_end
+            continue
+        if joined.startswith("<!--", pos):
+            end = joined.find("-->", pos + 4)
+            stop = length if end < 0 else end + 3
+            replacement = _replace_preserving_newlines(joined[pos:stop])
+            masked_chars[pos:stop] = list(replacement)
+            comment_only_chars[pos:stop] = list(replacement)
+            pos = stop
+            in_comment = end < 0
+            continue
+        pos += 1
+    return "".join(masked_chars), "".join(comment_only_chars), in_comment
+
+
+def _scan_details_blocks(
+    lines: list[str],
+    scanner,
+) -> tuple[list[_DetailsFrame], list[tuple[int, str]]]:
+    """Scan paired and orphan <details>/<summary> tags with nesting stack."""
+    frontmatter_end = 0
+    if lines and lines[0].strip() == "---":
+        for idx, raw_line in enumerate(lines[1:], 2):
+            if raw_line.strip() in {"---", "..."}:
+                frontmatter_end = idx
+                break
+
+    segments: list[tuple[str, list[tuple[int, str, tuple]]]] = []
+    para_buf: list[tuple[int, str, tuple]] = []
+
+    def flush_para() -> None:
+        if para_buf:
+            segments.append(("para", list(para_buf)))
+            para_buf.clear()
+
+    prev_ctx: tuple | None = None
+    for number, line, kind, context in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind == "comment":
+            flush_para()
+            segments.append(("comment", [(number, line, ())]))
+            prev_ctx = None
+            continue
+        if kind != "text":
+            flush_para()
+            segments.append(("other", [(number, line, (kind,))]))
+            prev_ctx = None
+            continue
+        if not line.strip():
+            flush_para()
+            prev_ctx = None
+            continue
+        is_quote = any(item[0] == "quote" for item in context)
+        is_list = any(item[0] == "list" for item in context)
+        if not is_quote and not is_list and HEADING.match(line):
+            flush_para()
+            segments.append(("para", [(number, line, context)]))
+            flush_para()
+            prev_ctx = None
+            continue
+        if prev_ctx is not None and context != prev_ctx:
+            flush_para()
+        para_buf.append((number, line, context))
+        prev_ctx = context
+    flush_para()
+
+    stack: list[_DetailsFrame] = []
+    completed: list[_DetailsFrame] = []
+    orphan_errors: list[tuple[int, str]] = []
+    pre_lines: set[int] = set()
+    in_comment = False
+    section_title = "开头"
+    section_start = 1
+
+    def process_text_line(number: int, clean_line: str, masked: str, context: tuple) -> None:
+        nonlocal section_title, section_start
+        is_quote = any(item[0] == "quote" for item in context)
+        is_list = any(item[0] == "list" for item in context)
+        heading = HEADING.match(clean_line)
+        if heading and not is_quote and not is_list:
+            section_title = _clean_summary_text(heading[2])
+            section_start = number
+
+        if PRE_TAG_RE.search(masked):
+            pre_lines.add(number)
+
+        tokens = list(DETAILS_TOKEN_RE.finditer(masked))
+        if stack and masked.strip() and not tokens:
+            for frame in stack:
+                if not frame.in_summary:
+                    frame.nonempty_inner_lines += 1
+
+        if stack and stack[-1].in_summary and not tokens:
+            stack[-1].summary_chunks.append(clean_line)
+            return
+
+        cursor = 0
+        orphan_summary_opened_on_line = False
+        for tok in tokens:
+            is_close = bool(tok.group(1))
+            tag_name = tok.group(2).lower()
+            attrs = (tok.group(3) or "").strip()
+
+            if stack and stack[-1].in_summary and not (is_close and tag_name == "summary"):
+                stack[-1].summary_chunks.append(clean_line[cursor:tok.start()])
+
+            if tag_name == "details" and not is_close:
+                stack.append(_DetailsFrame(
+                    open_line=number,
+                    attrs=attrs,
+                    section_title=section_title,
+                    section_start=section_start,
+                    parent_open_line=stack[-1].open_line if stack else 0,
+                ))
+            elif tag_name == "details" and is_close:
+                if not stack:
+                    orphan_errors.append((
+                        number,
+                        "RD205 正文出现未允许的 </details> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+                    ))
+                else:
+                    frame = stack.pop()
+                    frame.close_line = number
+                    completed.append(frame)
+            elif tag_name == "summary" and not is_close:
+                if not stack:
+                    orphan_summary_opened_on_line = True
+                    orphan_errors.append((
+                        number,
+                        "RD205 禁止在正文使用 <summary> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+                    ))
+                else:
+                    frame = stack[-1]
+                    frame.summary_count += 1
+                    if frame.summary_count == 1:
+                        frame.summary_line = number
+                        frame.in_summary = True
+                        frame.summary_chunks = []
+                    else:
+                        if number not in frame.extra_summary_lines:
+                            frame.extra_summary_lines.append(number)
+            elif tag_name == "summary" and is_close:
+                if not stack:
+                    if not orphan_summary_opened_on_line:
+                        orphan_errors.append((
+                            number,
+                            "RD205 禁止在正文使用 </summary> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+                        ))
+                else:
+                    frame = stack[-1]
+                    if frame.in_summary:
+                        frame.summary_chunks.append(clean_line[cursor:tok.start()])
+                        frame.summary_text = _clean_summary_text(" ".join(frame.summary_chunks))
+                        frame.summary_closed = True
+                        frame.in_summary = False
+                    elif number not in frame.extra_summary_lines:
+                        frame.extra_summary_lines.append(number)
+            cursor = tok.end()
+
+        if stack and stack[-1].in_summary and cursor < len(clean_line):
+            stack[-1].summary_chunks.append(clean_line[cursor:])
+
+    for seg_kind, entries in segments:
+        if seg_kind == "other":
+            _, line, meta = entries[0]
+            if stack and meta[0] in {"body", "code"} and line.strip():
+                for frame in stack:
+                    frame.nonempty_inner_lines += 1
+            continue
+        if seg_kind == "comment":
+            number, line, _ = entries[0]
+            masked, clean_line, in_comment = _mask_chunk_code_and_comments(line, in_comment or line.lstrip().startswith("<!--"))
+            if clean_line.strip():
+                process_text_line(number, clean_line, masked, ())
+            continue
+        joined = "\n".join(item[1] for item in entries)
+        masked_joined, clean_joined, in_comment = _mask_chunk_code_and_comments(joined, in_comment)
+        for (number, _, context), clean_line, masked_line in zip(
+            entries, clean_joined.split("\n"), masked_joined.split("\n"),
+        ):
+            process_text_line(number, clean_line, masked_line, context)
+
+    for frame in completed:
+        if any(frame.open_line <= ln <= frame.close_line for ln in pre_lines):
+            frame.has_pre = True
+
+    for unclosed in stack:
+        orphan_errors.append((
+            unclosed.open_line,
+            "RD205 正文出现未闭合的 <details> 折叠标签（带敲与目标站点下会裸露标签且影响阅读）；"
+            "请移除折叠标签，改用带锚点的局部增量代码或关键字段节选",
+        ))
+    return completed, orphan_errors
+
+
+def _details_inner_code_stats(
+    frame: _DetailsFrame,
+    primary_blocks: list[tuple[Section, Block, int]],
+) -> tuple[int, int]:
+    max_single = 0
+    total_code = 0
+    for _, block, nonempty in primary_blocks:
+        if block.start >= frame.open_line and block.end <= frame.close_line:
+            if nonempty > max_single:
+                max_single = nonempty
+            total_code += nonempty
+    return max_single, total_code
+
+
+def _is_structurally_clean_details(frame: _DetailsFrame) -> bool:
+    if frame.attrs and not CLEAN_DETAILS_ATTR_RE.fullmatch(frame.attrs):
+        return False
+    if frame.summary_count != 1 or not frame.summary_closed or not frame.summary_text or frame.extra_summary_lines:
+        return False
+    if frame.summary_line not in {frame.open_line, frame.open_line + 1}:
+        return False
+    if frame.has_pre or frame.nonempty_inner_lines > DETAILS_MAX_INNER_NONEMPTY_LINES:
+        return False
+    if BANNED_DETAILS_SUMMARY_RE.search(frame.summary_text):
+        return False
+    return True
+
+
+def check_burden_gates(
+    text: str,
+    scanner,
+    config: dict | None = None,
+    *,
+    doc_path: Path | None = None,
+    config_dir: Path | None = None,
+) -> list[tuple[str, int, str, str]]:
     """Enforce hard anti-bloat reading-burden gates (RD201-RD205).
 
-    RD205 bans raw <details>/<summary> collapsible HTML tags in prose because target
-    readers and live coding notes expose raw tags and break scanability. All code blocks
-    are counted directly in the reading path.
+    RD205 bans raw <details>/<summary> collapsible HTML tags in prose, except
+    structurally clean OS platform switcher tab groups and explicitly scoped
+    non-code-wall allow_details entries in .formal-docs.json.
     """
     text = normalized_source(text)
-    policy = sensitivity(config or {})
+    cfg = config or {}
+    policy = sensitivity(cfg)
+    allow_details_rules = _parse_allow_details(cfg, policy)
     lines = text.splitlines()
     sections = sections_from(text, scanner)
     block_ignores, findings, doc_rd201_ignore = _parse_burden_ignores(lines)
@@ -698,34 +1127,70 @@ def check_burden_gates(text: str, scanner, config: dict | None = None) -> list[t
         findings.append(("ERROR", line, "阅读负担闸门", detail))
 
     # RD205: ban raw <details>/<summary> HTML tags outside fences, comments and inline code
-    in_details = False
-    for number, line, kind, _ in scanner(lines, normalized=True):
-        if kind != "text":
+    completed_details, orphan_details_errors = _scan_details_blocks(lines, scanner)
+    for err_line, err_detail in orphan_details_errors:
+        record_or_ignore("RD205", err_line, err_detail)
+
+    frame_stats = [
+        (frame, _is_structurally_clean_details(frame), *_details_inner_code_stats(frame, primary_blocks))
+        for frame in completed_details
+    ]
+    os_tab_counts_by_section: Counter[tuple[int, str]] = Counter()
+    for frame, clean, max_single_code, total_inner_code in frame_stats:
+        if (
+            frame.parent_open_line == 0
+            and clean
+            and OS_TAB_SUMMARY_RE.fullmatch(frame.summary_text)
+            and max_single_code < OS_TAB_MAX_SINGLE_CODE_LINES
+            and total_inner_code <= OS_TAB_MAX_TOTAL_CODE_LINES
+        ):
+            os_tab_counts_by_section[(frame.section_start, frame.section_title)] += 1
+
+    matching_allow_rules = [
+        rule for rule in allow_details_rules
+        if _path_matches_allow_details(doc_path, config_dir, rule["paths"])
+    ]
+
+    for frame, clean, max_single_code, total_inner_code in frame_stats:
+        ignored = block_ignores.get(frame.open_line)
+        if ignored and "RD205" in ignored[0]:
+            findings.append(("INFO", frame.open_line, "阅读负担闸门", f"RD205 已按显式例外豁免：{ignored[1]}"))
             continue
-        unmasked = INLINE_CODE_SPAN.sub("", line)
-        has_open = bool(DETAILS_OPEN_TAG.search(unmasked))
-        has_close = bool(DETAILS_CLOSE_TAG.search(unmasked))
-        has_summary = bool(SUMMARY_TAG.search(unmasked))
-        if has_open:
+
+        exempt_os_tab = (
+            frame.parent_open_line == 0
+            and clean
+            and OS_TAB_SUMMARY_RE.fullmatch(frame.summary_text) is not None
+            and os_tab_counts_by_section[(frame.section_start, frame.section_title)] >= 2
+            and max_single_code < OS_TAB_MAX_SINGLE_CODE_LINES
+            and total_inner_code <= OS_TAB_MAX_TOTAL_CODE_LINES
+        )
+
+        exempt_configured = False
+        if clean and not exempt_os_tab and matching_allow_rules:
+            for rule in matching_allow_rules:
+                sec_ok = not rule["sections"] or any(rx.search(frame.section_title) for rx in rule["sections"])
+                sum_ok = not rule["summaries"] or any(rx.search(frame.summary_text) for rx in rule["summaries"])
+                if not (sec_ok and sum_ok):
+                    continue
+                max_single_limit = rule["max_code_lines"]
+                max_total_limit = 0 if max_single_limit <= 1 else min(25, (max_single_limit - 1) * 2)
+                if max_single_code < max_single_limit and total_inner_code <= max_total_limit:
+                    exempt_configured = True
+                    break
+
+        if exempt_os_tab or exempt_configured:
+            continue
+
+        record_or_ignore(
+            "RD205", frame.open_line,
+            "RD205 禁止在正文使用 <details>/<summary> 折叠标签（带敲与目标站点下会裸露标签且影响阅读）；"
+            "请改用带锚点的局部增量代码或关键字段节选，完整对照指向配套源码或 Release",
+        )
+        for extra_line in frame.extra_summary_lines:
             record_or_ignore(
-                "RD205", number,
-                "RD205 禁止在正文使用 <details>/<summary> 折叠标签（带敲与目标站点下会裸露标签且影响阅读）；"
-                "请改用带锚点的局部增量代码或关键字段节选，完整对照指向配套源码或 Release",
-            )
-            if not has_close:
-                in_details = True
-        elif has_close:
-            if in_details:
-                in_details = False
-            else:
-                record_or_ignore(
-                    "RD205", number,
-                    "RD205 正文出现未允许的 </details> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
-                )
-        elif has_summary and not in_details:
-            record_or_ignore(
-                "RD205", number,
-                "RD205 禁止在正文使用 <summary> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
+                "RD205", extra_line,
+                "RD205 禁止在单个 <details> 内使用多个 <summary> 折叠标签；请移除折叠标签，改用局部增量代码或配套源码对照",
             )
 
     # RD202 (giant data/output wall) & RD203 (giant inline shell script) & RD204 (repeated full-file paste)
@@ -797,4 +1262,224 @@ def check_burden_gates(text: str, scanner, config: dict | None = None) -> list[t
             allow_doc_ignore=True,
         )
 
+    return findings
+
+
+LINK_REF_DEF_LINE = re.compile(r"^\s*\[[^\]\n]+\]:\s*\S+.*$")
+THEMATIC_BREAK_LINE = re.compile(r"^\s*(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})\s*$")
+SETEXT_UNDERLINE_LINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+INLINE_LINK_RE = re.compile(
+    r"\[([^\]]+)\]\(\s*(?:<[^<>\n]*>|(?:\\.|[^\\()\s]|\((?:\\.|[^\\()\s])*\))*)"
+    r'''(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\s*\)'''
+)
+REF_LINK_RE = re.compile(r"\[([^\]\n]+)\]\[[^\]\n]*\]")
+_URL_STOP = r"\s<>()（）\[\]{}\"'“”‘’「」『』【】《》〈〉，。！？；：、…—·"
+BARE_URL_RE = re.compile(
+    rf"<https?://[^\s>]+>|https?://[^{_URL_STOP}]*(?:\([^{_URL_STOP}]*\)[^{_URL_STOP}]*)*"
+)
+PROSE_HTML_TAG_RE = re.compile(r"<[A-Za-z/!][^>\n]*>")
+ANY_TABLE_DIVIDER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$")
+_PROSE_EMPHASIS_RE = re.compile(r"\*{1,2}|_{2}|~{2}|(?<!\w)_|_(?!\w)|`|[#|]")
+_CODE_PAREN_TRANS = str.maketrans("()（）", "____")
+
+
+def _table_cells(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not escaped_at(stripped, len(stripped) - 1):
+        stripped = stripped[:-1]
+    return re.split(r"(?<!\\)\|", stripped)
+
+
+def _split_tables_in_pending(pending: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Split a contiguous text block into ordinary prose segments, stripping embedded GFM tables."""
+    segments: list[tuple[int, str]] = []
+    prose_buf: list[tuple[int, str]] = []
+    idx = 0
+    total = len(pending)
+    while idx < total:
+        if idx + 1 < total:
+            header_line = pending[idx][1]
+            divider_line = pending[idx + 1][1]
+            if (
+                "|" in header_line
+                and "|" in divider_line
+                and ANY_TABLE_DIVIDER.fullmatch(divider_line)
+                and len(_table_cells(header_line)) == len(_table_cells(divider_line))
+            ):
+                if prose_buf:
+                    segments.append((prose_buf[0][0], "\n".join(text for _, text in prose_buf)))
+                    prose_buf = []
+                idx += 2
+                while idx < total and "|" in pending[idx][1]:
+                    idx += 1
+                continue
+        prose_buf.append(pending[idx])
+        idx += 1
+    if prose_buf:
+        segments.append((prose_buf[0][0], "\n".join(text for _, text in prose_buf)))
+    return segments
+
+
+def _ordinary_prose_paragraphs(text: str, scanner) -> list[tuple[int, str]]:
+    """Collect ordinary prose paragraphs from normalized source, skipping non-prose blocks."""
+    lines = text.splitlines()
+    frontmatter_end = 0
+    if lines and lines[0].strip() == "---":
+        for idx, raw_line in enumerate(lines[1:], 2):
+            if raw_line.strip() in {"---", "..."}:
+                frontmatter_end = idx
+                break
+
+    paragraphs: list[tuple[int, str]] = []
+    pending: list[tuple[int, str]] = []
+    in_container_para = False
+
+    def flush():
+        if not pending:
+            return
+        paragraphs.extend(_split_tables_in_pending(pending))
+        pending.clear()
+
+    for number, raw, kind, context in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind in {"open", "body", "close", "unclosed", "code", "comment"}:
+            flush()
+            in_container_para = False
+            continue
+        if not raw.strip():
+            flush()
+            in_container_para = False
+            continue
+        if context:
+            flush()
+            in_container_para = True
+            continue
+        if HEADING.match(raw) or LINK_REF_DEF_LINE.fullmatch(raw):
+            flush()
+            in_container_para = False
+            continue
+        if SETEXT_UNDERLINE_LINE.fullmatch(raw):
+            if pending and not in_container_para:
+                pending.clear()
+            else:
+                flush()
+            in_container_para = False
+            continue
+        if THEMATIC_BREAK_LINE.fullmatch(raw):
+            flush()
+            in_container_para = False
+            continue
+        if image_spans(raw) and not without_images(raw).strip():
+            flush()
+            in_container_para = False
+            continue
+        if in_container_para:
+            # GFM lazy continuation of a preceding quote/list paragraph stays in that container.
+            continue
+        pending.append((number, raw))
+    flush()
+    return paragraphs
+
+
+def _clean_paragraph_for_readability(block_text: str) -> tuple[int, str, int]:
+    """Strip non-prose syntax from a paragraph, returning (visible_chars, paren_text, code_span_count)."""
+    cleaned = block_text
+    for match in reversed(image_spans(cleaned)):
+        nl = "\n" * match.group(0).count("\n")
+        cleaned = cleaned[:match.start()] + nl + cleaned[match.end():]
+    ranges = _inline_code_ranges(cleaned)
+    code_tokens = [cleaned[inner_start:inner_end] for _, inner_start, inner_end, _ in ranges]
+
+    sentinel = "@@FDCODE"
+    while sentinel in cleaned:
+        sentinel += "_"
+    parts: list[str] = []
+    cursor = 0
+    for idx, (span_start, _, _, span_end) in enumerate(ranges):
+        parts.append(cleaned[cursor:span_start])
+        parts.append(f"{sentinel}{idx}@@")
+        cursor = span_end
+    parts.append(cleaned[cursor:])
+    tokenized = "".join(parts)
+
+    tokenized = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), tokenized, flags=re.S)
+    tokenized = INLINE_LINK_RE.sub(
+        lambda m: m.group(1) + "\n" * (m.group(0).count("\n") - m.group(1).count("\n")),
+        tokenized,
+    )
+    tokenized = REF_LINK_RE.sub(r"\1", tokenized)
+    tokenized = BARE_URL_RE.sub(lambda m: "\n" * m.group(0).count("\n"), tokenized)
+    tokenized = PROSE_HTML_TAG_RE.sub(lambda m: "\n" * m.group(0).count("\n"), tokenized)
+
+    token_re = re.compile(re.escape(sentinel) + r"(\d+)@@")
+    visible_count = 0
+    surviving_code_spans = 0
+    paren_parts: list[str] = []
+    pos = 0
+    for match in token_re.finditer(tokenized):
+        prose_seg = _PROSE_EMPHASIS_RE.sub("", tokenized[pos:match.start()])
+        visible_count += len(re.sub(r"\s+", "", prose_seg))
+        paren_parts.append(prose_seg)
+        code_inner = code_tokens[int(match.group(1))]
+        visible_count += len(re.sub(r"\s+", "", code_inner))
+        paren_parts.append(code_inner.translate(_CODE_PAREN_TRANS))
+        surviving_code_spans += 1
+        pos = match.end()
+    tail_seg = _PROSE_EMPHASIS_RE.sub("", tokenized[pos:])
+    visible_count += len(re.sub(r"\s+", "", tail_seg))
+    paren_parts.append(tail_seg)
+    return visible_count, "".join(paren_parts), surviving_code_spans
+
+
+def _overlong_parens(paren_text: str) -> list[tuple[int, int]]:
+    """Return (offset, non_ws_char_count) for outermost closed parentheses meeting threshold."""
+    pairs = {"（": "）", "(": ")"}
+    closing_to_open = {"）": "（", ")": "("}
+    stack: list[tuple[str, int]] = []
+    hits: list[tuple[int, int]] = []
+    for idx, ch in enumerate(paren_text):
+        if ch in pairs:
+            stack.append((ch, idx))
+        elif ch in closing_to_open and stack and stack[-1][0] == closing_to_open[ch]:
+            _, open_idx = stack.pop()
+            if not stack:
+                inner = paren_text[open_idx + 1:idx]
+                count = len(re.sub(r"\s+", "", inner))
+                if count >= PROSE_PAREN_CHARS:
+                    hits.append((open_idx, count))
+    return hits
+
+
+def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
+    """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), and dense inline code (RD303).
+
+    Inspects ordinary prose paragraphs only, skipping fences, tables, images,
+    HTML comments, lists, quotes, headings, thematic breaks, and link URLs.
+    """
+    text = normalized_source(text)
+    findings: list[tuple[str, int, str, str]] = []
+    for start_line, block_text in _ordinary_prose_paragraphs(text, scanner):
+        char_count, paren_text, code_span_count = _clean_paragraph_for_readability(block_text)
+        if char_count >= PROSE_BRICK_CHARS:
+            findings.append((
+                "WARN", start_line, "段落可读性",
+                f"RD301 单段正文达 {char_count} 字（建议不超过 {PROSE_BRICK_CHARS - 1} 字）；"
+                "单段砖头不利于扫读，建议按独立观点拆成 2～4 行短段或列表",
+            ))
+        for open_idx, paren_chars in _overlong_parens(paren_text):
+            line_no = start_line + paren_text[:open_idx].count("\n")
+            findings.append((
+                "WARN", line_no, "段落可读性",
+                f"RD302 括号附注达 {paren_chars} 字（建议不超过 {PROSE_PAREN_CHARS - 1} 字）；"
+                "过长的括号插注会打断主干阅读，建议拆成独立短句或挪到段末",
+            ))
+        if code_span_count >= PROSE_INLINE_CODE_SPANS:
+            findings.append((
+                "INFO", start_line, "段落可读性",
+                f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"
+                "符号过密易增加扫读负担，可酌情改用参数对照表或短列表",
+            ))
     return findings

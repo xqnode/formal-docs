@@ -33,7 +33,7 @@ if __package__:
     from .java_gates import check_java_practices
     from .python_gates import check_python_practices
     from .sql_gates import check_sql_practices
-    from .reading_burden import analyze as analyze_reading, check_burden_gates, document_report, report_template, review_errors
+    from .reading_burden import analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
     from .carry import carry_minimal, carry_reading, summary as carry_summary
     from .reading_burden import normalized_source
 else:
@@ -45,7 +45,7 @@ else:
     from java_gates import check_java_practices
     from python_gates import check_python_practices
     from sql_gates import check_sql_practices
-    from reading_burden import analyze as analyze_reading, check_burden_gates, document_report, report_template, review_errors
+    from reading_burden import analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
     from carry import carry_minimal, carry_reading, summary as carry_summary
     from reading_burden import normalized_source
 
@@ -70,7 +70,8 @@ class Finding:
         self.level, self.line, self.kind, self.detail = level, line, kind, detail
 
 
-def load_config(path_arg, doc_path: Path) -> dict:
+def load_config_with_dir(path_arg, doc_path: Path) -> tuple[dict, Path | None]:
+    """Load nearest .formal-docs.json and return (config_dict, config_dir)."""
     if path_arg:
         candidates = [Path(path_arg)]
         if not candidates[0].is_file():
@@ -86,10 +87,14 @@ def load_config(path_arg, doc_path: Path) -> dict:
             config = json.loads(config_path.read_text(encoding="utf-8"))
             if not isinstance(config, dict):
                 raise ValueError("配置根节点必须是 JSON 对象")
-            return config
+            return config, config_path.resolve().parent
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"配置文件读取失败 {config_path}: {exc}") from exc
-    return {}
+    return {}, None
+
+
+def load_config(path_arg, doc_path: Path) -> dict:
+    return load_config_with_dir(path_arg, doc_path)[0]
 
 
 def strip_inline(line: str) -> str:
@@ -470,7 +475,9 @@ def check_fastapi_annotations(lines):
 
 
 def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = None,
-               *, person_style: str | None = None) -> list[Finding]:
+               *, person_style: str | None = None, config_dir: Path | None = None) -> list[Finding]:
+    if config_dir is None and isinstance(cfg, dict) and "allow_details" in cfg and path.is_absolute():
+        _, config_dir = load_config_with_dir(None, path)
     raw = path.read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
@@ -486,7 +493,8 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
     findings.extend(Finding(*item) for item in check_function_docstrings(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg))
+    findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=config_dir))
+    findings.extend(Finding(*item) for item in check_prose_readability(text, markdown_lines))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
                     for c in analyze_reading(text, markdown_lines, cfg)["candidates"])
@@ -786,8 +794,8 @@ def main() -> int:
                 total["ERROR"] += 1
                 continue
             try:
-                cfg = load_config(args.config, p)
-                findings = check_file(p, cfg, args.space, rules, person_style=args.person_style)
+                cfg, cfg_dir = load_config_with_dir(args.config, p)
+                findings = check_file(p, cfg, args.space, rules, person_style=args.person_style, config_dir=cfg_dir)
                 text = p.read_text(encoding="utf-8-sig")
                 document = document_report(p, text, markdown_lines, cfg)
                 documents.append(document)

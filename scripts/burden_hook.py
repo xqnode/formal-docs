@@ -28,16 +28,17 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 if __package__:
-    from .check_notes import check_file, load_config, load_rules, markdown_lines
+    from .check_notes import check_file, check_h1, load_config_with_dir, load_rules, markdown_lines
     from .reading_burden import check_burden_gates
 else:
-    from check_notes import check_file, load_config, load_rules, markdown_lines
+    from check_notes import check_file, check_h1, load_config_with_dir, load_rules, markdown_lines
     from reading_burden import check_burden_gates
 
 MARKDOWN_EXTS = frozenset({".md", ".markdown"})
@@ -94,12 +95,55 @@ TUTORIAL_DIR_PARTS = frozenset({
     "教程",
 })
 TUTORIAL_STEM_RE = re.compile(
-    r"^(?:\d{2,3}[.、 _-]|第\s*\d+\s*[节课章篇]|lesson[-_ ]?\d+|chapter[-_ ]?\d+)",
+    r"^(?:\d{2,3}(?:$|[.、 _-])|第\s*\d+\s*[节课章篇]|lesson[-_ ]?\d+|chapter[-_ ]?\d+)",
     re.I,
 )
 TUTORIAL_PROSE_SIGNAL_RE = re.compile(r"本节|上一节|下一节|学习目标|本节要做什么")
+STRONG_TUTORIAL_GOAL_RE = re.compile(r"学习目标|本节要做什么|本节结束时")
+TEACHING_SECTION_RE = re.compile(r"^ {0,3}##\s+(?:.*?(?:小结|常见错误|练习|思考题))", re.M)
 H2_HEADING_RE = re.compile(r"^ {0,3}##\s+\S", re.M)
+HARD_INTERNAL_DIR_PARTS = frozenset({
+    "images",
+    "archive",
+    "archives",
+    "reviews",
+    "audit",
+    "plans",
+    "plan",
+    "planning",
+    "归档",
+    "审查",
+    "课程规划",
+    "阶段记录",
+    "选题",
+})
+SOFT_INTERNAL_DIR_PARTS = frozenset({
+    "specs",
+    "spec",
+    "design",
+    "designs",
+    "rfc",
+    "rfcs",
+    "adr",
+    "adrs",
+    "prompts",
+    "prompt",
+})
+INTERNAL_DOC_STEM_RE = re.compile(
+    r"(?:规范|约定|方案|设计|计划|规划|大纲|流程|清单|审查|审核|盲审|验收|复盘|归档|说明|记录|备选|统计|台账|提示词|意见)(?:$|[-_.\s(（与和及])"
+    r"|(?:^|[-_.\s])(?:spec|specs|design|plan|plans|roadmap|proposal|rfc|adr|architecture|standard|standards|"
+    r"convention|conventions|guideline|guidelines|checklist|audit|review|outline|syllabus|workflow|"
+    r"deployment|runbook|changelog|prompt|prompts)(?:$|[-_.\s])",
+    re.I,
+)
+DOC_META_HEADER_RE = re.compile(
+    r"^ {0,3}(?:>\s*)?(?:文档版本|更新日期|状态|适用对象|适用范围)\s*[：:]",
+    re.M,
+)
+HOOK_BANNER = "formal-docs 全局防劝退与文档闸门拦截"
+RULE_CODE_RE = re.compile(r"^([A-Z]{2,6}\d{3})\b")
 MAX_BLOCKS_PER_TURN = 2
+EMERGENCY_FUSE_WINDOW_SECONDS = 900.0
 
 
 def _state_dir(override: str | Path | None = None) -> Path:
@@ -116,20 +160,83 @@ def _state_file(conversation_id: str, state_dir: Path) -> Path:
     return state_dir / f"conv-{safe}.json"
 
 
+def _empty_state() -> dict:
+    return {
+        "touched": [],
+        "turn_key": "",
+        "blocks": 0,
+        "pending_continuation": False,
+        "last_reason_prefix": "",
+        "last_failing_sig": "",
+        "same_fail_streak": 0,
+        "pending_ts": 0.0,
+    }
+
+
 def _load_state(path: Path) -> dict:
     if not path.is_file():
-        return {"touched": [], "turn_key": "", "blocks": 0}
+        return _empty_state()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
+            raw_touched = data.get("touched", [])
+            touched = [str(item) for item in raw_touched if isinstance(item, str)] if isinstance(raw_touched, list) else []
+            blocks = data.get("blocks", 0)
+            streak = data.get("same_fail_streak", 0)
+            pending_ts = data.get("pending_ts", 0.0)
             return {
-                "touched": list(data.get("touched", [])),
-                "turn_key": str(data.get("turn_key", "")),
-                "blocks": int(data.get("blocks", 0)),
+                "touched": touched,
+                "turn_key": str(data.get("turn_key") or ""),
+                "blocks": int(blocks) if not isinstance(blocks, bool) else 0,
+                "pending_continuation": bool(data.get("pending_continuation", False)),
+                "last_reason_prefix": str(data.get("last_reason_prefix") or ""),
+                "last_failing_sig": str(data.get("last_failing_sig") or ""),
+                "same_fail_streak": int(streak) if not isinstance(streak, bool) else 0,
+                "pending_ts": float(pending_ts) if not isinstance(pending_ts, bool) else 0.0,
             }
     except Exception:  # noqa: BLE001
         pass
-    return {"touched": [], "turn_key": "", "blocks": 0}
+    return _empty_state()
+
+
+def _clear_turn_tracking(state: dict, *, keep_touched: bool = False) -> None:
+    if not keep_touched:
+        state["touched"] = []
+    state["blocks"] = 0
+    state["pending_continuation"] = False
+    state["last_reason_prefix"] = ""
+    state["last_failing_sig"] = ""
+    state["same_fail_streak"] = 0
+    state["pending_ts"] = 0.0
+
+
+def _is_hook_reinjection(raw_input: str, state: dict) -> bool:
+    """Detect whether lastUserInput is a Stop-hook block re-injected into the active continuation."""
+    text = raw_input.strip()
+    if not text:
+        return False
+    has_active_history = bool(state.get("pending_continuation")) or state.get("blocks", 0) > 0
+    if not has_active_history:
+        return False
+    if text.startswith("Stop hook blocked termination:") or HOOK_BANNER in text:
+        return True
+    if state.get("pending_continuation"):
+        prefix = str(state.get("last_reason_prefix") or "").strip()
+        return bool(prefix) and prefix in text
+    return False
+
+
+def _error_identity(raw_path: str, kind: str, detail: str) -> tuple[str, str, str]:
+    match = RULE_CODE_RE.match(detail.strip())
+    if match:
+        return (raw_path, kind, match.group(1))
+    normalized_detail = re.sub(r"\d+", "#", detail.strip())[:60]
+    return (raw_path, kind, normalized_detail)
+
+
+def _failing_signature(sig_items: list[tuple[str, str, str]]) -> str:
+    payload = json.dumps(sorted(set(sig_items)), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _save_state(path: Path, state: dict) -> None:
@@ -221,13 +328,32 @@ def classify_markdown(
     # Explicit project opt-in takes priority over heuristics.
     if _matches_any_glob(posix, cfg.get("notes_globs", [])):
         return "tutorial"
+    if cfg.get("document_kind") == "tutorial":
+        return "tutorial"
 
     prose = _prose_without_fences(text)
-    has_tutorial_stem = bool(TUTORIAL_STEM_RE.match(resolved.stem))
-    has_tutorial_dir = bool(parts_lower & TUTORIAL_DIR_PARTS)
-    has_tutorial_prose = bool(H2_HEADING_RE.search(prose) and TUTORIAL_PROSE_SIGNAL_RE.search(prose))
+    in_hard_internal_dir = bool(parts_lower & HARD_INTERNAL_DIR_PARTS)
+    has_tutorial_stem = bool(TUTORIAL_STEM_RE.match(resolved.stem)) and not in_hard_internal_dir
+    has_tutorial_dir = bool(parts_lower & TUTORIAL_DIR_PARTS) and not in_hard_internal_dir
 
-    if cfg.get("document_kind") == "reference" and not (has_tutorial_stem or has_tutorial_prose):
+    is_internal_dir = in_hard_internal_dir or bool(parts_lower & SOFT_INTERNAL_DIR_PARTS)
+    is_internal_stem = bool(INTERNAL_DOC_STEM_RE.search(resolved.stem))
+    has_meta_header = bool(DOC_META_HEADER_RE.search(prose[:1200]))
+
+    if has_tutorial_stem or has_tutorial_dir:
+        has_tutorial_prose = False
+    elif is_internal_dir or is_internal_stem or has_meta_header or not H2_HEADING_RE.search(prose):
+        has_tutorial_prose = False
+    elif check_h1(text.splitlines()):
+        # Arbitrary H1 technical docs (ATX or Setext) outside tutorial paths/stems often use "本节"
+        # as "this section"; require clear pedagogical structure so ordinary design specs stay burden_only.
+        has_tutorial_prose = bool(
+            STRONG_TUTORIAL_GOAL_RE.search(prose) and TEACHING_SECTION_RE.search(prose)
+        )
+    else:
+        has_tutorial_prose = bool(TUTORIAL_PROSE_SIGNAL_RE.search(prose))
+
+    if cfg.get("document_kind") == "reference" and not (has_tutorial_stem or has_tutorial_dir or has_tutorial_prose):
         return "skip"
     if has_tutorial_stem or has_tutorial_dir or has_tutorial_prose:
         return "tutorial"
@@ -245,7 +371,7 @@ def inspect_markdown_file(
         return "skip", []
     text = path.read_text(encoding="utf-8-sig", errors="replace")
     try:
-        cfg = load_config(None, path)
+        cfg, cfg_dir = load_config_with_dir(None, path)
     except ValueError as exc:
         return "tutorial", [("ERROR", 0, "配置", str(exc))]
 
@@ -254,7 +380,10 @@ def inspect_markdown_file(
         return "skip", []
 
     if mode == "tutorial":
-        findings = check_file(path, cfg, space=None, rules=rules or load_rules())
+        try:
+            findings = check_file(path, cfg, space=None, rules=rules or load_rules(), config_dir=cfg_dir)
+        except ValueError as exc:
+            return mode, [("ERROR", 0, "配置", str(exc))]
         errors = [
             (f.level, f.line, f.kind, f.detail)
             for f in findings
@@ -262,8 +391,11 @@ def inspect_markdown_file(
         ]
         return mode, errors
 
-    # burden_only: run only anti-bloat hard gates RD201-RD204.
-    gate_findings = check_burden_gates(text, markdown_lines, cfg)
+    # burden_only: run only anti-bloat hard gates RD201-RD205.
+    try:
+        gate_findings = check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=cfg_dir)
+    except ValueError as exc:
+        return mode, [("ERROR", 0, "配置", str(exc))]
     errors = [item for item in gate_findings if item[0] == "ERROR"]
     return mode, errors
 
@@ -296,32 +428,55 @@ def handle_hook_payload(payload: dict, *, state_dir: str | Path | None = None) -
     if event == "Stop":
         reason = str(payload.get("terminationReason") or "")
         if reason and reason != "NO_TOOL_CALL":
+            if sfile.is_file():
+                state = _load_state(sfile)
+                if state["pending_continuation"]:
+                    _clear_turn_tracking(state, keep_touched=False)
+                    _save_state(sfile, state)
             return {}
         state = _load_state(sfile)
         touched = state["touched"]
         if not touched:
             return {}
 
-        turn_key = hashlib.sha256(str(payload.get("lastUserInput") or "").encode("utf-8")).hexdigest()[:16]
+        raw_input = str(payload.get("lastUserInput") or "")
+        turn_key = hashlib.sha256(raw_input.encode("utf-8")).hexdigest()[:16]
         continuation = bool(payload.get("continuationActive"))
-        if not continuation or state["turn_key"] != turn_key:
-            state["turn_key"] = turn_key
-            state["blocks"] = 0
+        is_reinjected = _is_hook_reinjection(raw_input, state)
+        same_turn = (
+            continuation
+            or is_reinjected
+            or (bool(state["turn_key"]) and state["turn_key"] == turn_key and state["pending_continuation"])
+        )
 
-        if state["blocks"] >= MAX_BLOCKS_PER_TURN:
-            state["touched"] = []
-            _save_state(sfile, state)
-            return {}
+        now = time.time()
+        within_window = state["pending_continuation"] and (now - state["pending_ts"] <= EMERGENCY_FUSE_WINDOW_SECONDS)
+        prev_sig = state["last_failing_sig"] if within_window else ""
+        prev_streak = state["same_fail_streak"] if prev_sig else 0
+
+        if same_turn:
+            if not state["turn_key"]:
+                state["turn_key"] = turn_key
+            if state["blocks"] >= MAX_BLOCKS_PER_TURN:
+                _clear_turn_tracking(state, keep_touched=False)
+                _save_state(sfile, state)
+                return {}
+        else:
+            _clear_turn_tracking(state, keep_touched=True)
+            state["turn_key"] = turn_key
 
         artifact_dir = payload.get("artifactDirectoryPath")
         rules = load_rules()
         failed_reports: list[str] = []
         still_failing: list[str] = []
+        sig_items: list[tuple[str, str, str]] = []
         for raw_path in touched:
             path = Path(raw_path)
             mode, errors = inspect_markdown_file(path, artifact_dir=artifact_dir, rules=rules)
             if errors:
                 still_failing.append(raw_path)
+                for _, _, kind, detail in errors:
+                    sig_items.append(_error_identity(raw_path, kind, detail))
                 tag = "完整笔记闸门" if mode == "tutorial" else "防劝退负担硬闸门"
                 lines = [f"- {path}（{tag}）:"]
                 for _, lineno, kind, detail in errors[:8]:
@@ -332,22 +487,37 @@ def handle_hook_payload(payload: dict, *, state_dir: str | Path | None = None) -
                 failed_reports.append("\n".join(lines))
 
         if not failed_reports:
-            state["touched"] = []
-            state["blocks"] = 0
+            _clear_turn_tracking(state, keep_touched=False)
+            _save_state(sfile, state)
+            return {}
+
+        curr_sig = _failing_signature(sig_items)
+        if same_turn:
+            streak = (state["same_fail_streak"] + 1) if (state["last_failing_sig"] and curr_sig == state["last_failing_sig"]) else 1
+        else:
+            streak = (prev_streak + 1) if (prev_sig and curr_sig == prev_sig) else 1
+
+        if streak > MAX_BLOCKS_PER_TURN:
+            _clear_turn_tracking(state, keep_touched=False)
             _save_state(sfile, state)
             return {}
 
         state["touched"] = still_failing
         state["blocks"] += 1
-        _save_state(sfile, state)
+        state["pending_continuation"] = True
+        state["last_failing_sig"] = curr_sig
+        state["same_fail_streak"] = streak
+        state["pending_ts"] = now
         block_num = state["blocks"]
         message = (
-            f"formal-docs 全局防劝退与文档闸门拦截（本轮第 {block_num}/{MAX_BLOCKS_PER_TURN} 次）：\n"
+            f"{HOOK_BANNER}（本轮第 {block_num}/{MAX_BLOCKS_PER_TURN} 次）：\n"
             + "\n".join(failed_reports)
             + "\n请先按上述 ERROR 精简冗余代码/示例、改用带锚点的局部增量代码或关键字段节选"
             "（完整对照指向配套文件或 Release；禁止使用 <details>/<summary> 折叠标签），"
             "修复全部 ERROR 后再向用户交付结果。"
         )
+        state["last_reason_prefix"] = message[:120]
+        _save_state(sfile, state)
         return {"decision": "continue", "reason": message}
 
     return {}
