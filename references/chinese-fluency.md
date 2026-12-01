@@ -55,7 +55,7 @@
 
 ## 可选跨模型独立顺句 SOP
 
-仅在用户明确要求或已授权将正文交给外部模型 CLI 做独立语感盲审时启用；默认首选 `opencode run -m opencode-go/kimi-k3.1-pro --variant high`，`dsh --profile headless` 作备选。
+仅在用户明确要求或已授权将正文交给外部模型 CLI 做独立语感盲审时启用；默认首选 `opencode run -m opencode-go/kimi-k3.1-pro`（日常单节顺句不传 `--variant` 走默认或用 `--variant low`；选题/大纲/方案评审及超长旗舰终稿按需加 `--variant high`），`dsh --profile headless` 作备选。
 
 ### 首选：`opencode run`（Windows 非交互避坑）
 
@@ -66,11 +66,11 @@
   3. **勿向 `cmd /c` 传多行提示词，且 Python 直调须定位原生 `.exe`**：`cmd /c` 遇换行即截断；而 npm 安装的 OpenCode 在 PATH 中通常是 `opencode.cmd`，Python `subprocess.run(["opencode", ...])`（无 `shell=True`）会报 `WinError 2`，须指向定位到的原生 `opencode.exe` 绝对路径。
 
 ```powershell
-# 单行提示词：新建唯一空目录并通过 cmd /c + < NUL 闭流（提示词必须在 -f 之前）
+# 单行提示词：新建唯一空目录并通过 cmd /c + < NUL 闭流（提示词必须在 -f 之前；方案评审或超长终稿可加 --variant high）
 $cleanDir = Join-Path $env:TEMP ("opencode-blind-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $cleanDir | Out-Null
 try {
-    cmd /c "opencode run -m opencode-go/kimi-k3.1-pro --variant high --pure --dir `"$cleanDir`" `"用纯读者视角审查附件中文表达与逻辑语感，保留「……」与加粗和代码，分A类必改和B类润色逐条输出，无问题写无此类问题`" -f `"D:\abs\path\note.md`" < NUL"
+    cmd /c "opencode run -m opencode-go/kimi-k3.1-pro --pure --dir `"$cleanDir`" `"用纯读者视角审查附件中文表达与逻辑语感，保留「……」与加粗和代码，分A类必改和B类润色逐条输出，无问题写无此类问题`" -f `"D:\abs\path\note.md`" < NUL"
 } finally {
     Remove-Item -Recurse -Force $cleanDir -ErrorAction SilentlyContinue
 }
@@ -84,7 +84,7 @@ prompt_text = open(r"D:\abs\path\fluency-prompt.txt", encoding="utf-8").read()
 note_path = r"D:\abs\path\note.md"
 with tempfile.TemporaryDirectory(prefix="opencode-blind-") as clean_dir:
     subprocess.run(
-        [opencode_exe, "run", "-m", "opencode-go/kimi-k3.1-pro", "--variant", "high",
+        [opencode_exe, "run", "-m", "opencode-go/kimi-k3.1-pro",
          "--pure", "--dir", clean_dir, prompt_text, "-f", note_path],
         stdin=subprocess.DEVNULL, check=True,
     )
