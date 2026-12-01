@@ -12,7 +12,7 @@
 | 命名、职责与数据 | 读[命名与字段](beginner-reasoning.md#命名与字段解释)；涉及分包时另读[目录与职责](beginner-reasoning.md#目录文件与职责选择)，按当前函数、变量和调用关系判断 |
 | 规范与实际工程写法 | 追加主入口指定的语言小节；有争议的API、类型、分层及方案按[工程取证](example-validation.md#工程写法取证)核对版本、官方材料与适用案例，不靠个人偏好宣布行业标准 |
 | 并发、权限与失败 | 出现共享状态、数据库写入、外部输入、凭据或资源操作时，按[课程定位](concurrency-security.md#课程定位与验收深度)核对[相关风险](concurrency-security.md#按定位核对相关内容)；风险与当前部署、调用及失败目标对应，不默认加锁、重试或降级 |
-| 实际可用与讲解 | 按[运行核对](example-validation.md#运行与结果核对)逐步拼装并验证输入输出和失败路径；教学代码另查[增量标注](structure-template.md#教学增量代码标注)与[分支注释](structure-template.md#条件分支的教学注释) |
+| 实际可用与讲解 | 按[运行核对](example-validation.md#运行与结果核对)逐步拼装并验证输入输出和失败路径；教学代码另查[增量标注](structure-template.md#教学增量代码标注)、[分支注释](structure-template.md#条件分支的教学注释)与[代码前后说明](structure-template.md#代码块前后的正文说明) |
 
 审查 Python 示例时，主动沿调用链核对[类型与返回值](python-tutorials.md#类型与返回值的人工审查)。
 

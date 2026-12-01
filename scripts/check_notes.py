@@ -33,7 +33,7 @@ if __package__:
     from .java_gates import check_java_practices
     from .python_gates import check_python_practices
     from .sql_gates import check_sql_practices
-    from .reading_burden import analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
+    from .reading_burden import _inline_code_ranges, analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
     from .carry import carry_minimal, carry_reading, summary as carry_summary
     from .reading_burden import normalized_source
 else:
@@ -45,7 +45,7 @@ else:
     from java_gates import check_java_practices
     from python_gates import check_python_practices
     from sql_gates import check_sql_practices
-    from reading_burden import analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
+    from reading_burden import _inline_code_ranges, analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
     from carry import carry_minimal, carry_reading, summary as carry_summary
     from reading_burden import normalized_source
 
@@ -59,6 +59,19 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})[ \t]*$")
 HEADING_2 = re.compile(r"^##\s+(\d+)\.\s")
 HEADING_3 = re.compile(r"^###\s+(\d+)\.(\d+)\s")
+SCREENSHOT_COMMENT_PLACEHOLDER = re.compile(
+    r"(?<!等)待(?:补)?截图|(?<!等)待(?:补|配)图|此处(?:截图|配图|补图)|(?:截图|图片)占位"
+    r"|(?:TODO|FIXME)\s*[:：]?\s*(?:补?截图|配图)",
+    re.I,
+)
+SCREENSHOT_PROSE_PLACEHOLDER = re.compile(
+    r"!\[[^\]\n]*\]\(\s*(?:<>)?\s*\)"
+    r"|!\[\s*(?:(?<!等)待(?:补)?截图|此处(?:截图|配图|补图)|待(?:补|配)图)(?:[\s:：|][^\]\n]*)?\]\("
+    r"|(?:【|\[|\(|（)\s*(?:(?<!等)待(?:补)?截图|此处(?:截图|配图|补图)|待(?:补|配)图)(?:[\s:：|][^】\]\)）\n]*)?\s*(?:】|\]|\)|）)"
+    r"|(?:^|[：:]\s*)(?<!等)待(?:补)?截图(?:\s*(?:[：:|]|S\d+)|$)"
+    r"|(?<!等)待补截图",
+    re.I,
+)
 
 
 def load_rules() -> dict:
@@ -238,6 +251,153 @@ def check_h1(lines):
         if atx or html or setext:
             findings.append(Finding("ERROR", number, "H1", "正文禁止一级标题；改用 H2/H3，原始代码示例放入围栏"))
         previous, previous_number, previous_context = clean, number, context
+    return findings
+
+
+def _mask_paragraph_inline_code(para: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Mask single- and multi-line inline code spans outside HTML comments."""
+    if not para:
+        return []
+    joined = "\n".join(text for _, text in para)
+    if "`" not in joined:
+        return para
+    code_ranges = _inline_code_ranges(joined)
+    if not code_ranges:
+        return para
+    parts, pos, r_idx = [], 0, 0
+    while pos < len(joined):
+        c_idx = joined.find("<!--", pos)
+        while r_idx < len(code_ranges) and code_ranges[r_idx][0] < pos:
+            r_idx += 1
+        next_code = code_ranges[r_idx] if r_idx < len(code_ranges) else None
+        if next_code and (c_idx < 0 or next_code[0] < c_idx):
+            span_start, _, _, span_end = next_code
+            parts.append(joined[pos:span_start])
+            parts.append("``" + "\n" * joined[span_start:span_end].count("\n"))
+            pos = span_end
+            r_idx += 1
+        elif c_idx >= 0:
+            end = joined.find("-->", c_idx + 4)
+            end = len(joined) if end < 0 else end + 3
+            parts.append(joined[pos:end])
+            pos = end
+        else:
+            parts.append(joined[pos:])
+            break
+    masked_lines = "".join(parts).split("\n")
+    return [(num, masked) for (num, _), masked in zip(para, masked_lines)]
+
+
+def _iter_masked_lines(lines):
+    """Yield markdown_lines(normalized=True) with paragraph inline code masked across lines."""
+    para: list[tuple[int, str]] = []
+    para_context = None
+    heading_or_break = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+
+    def flush():
+        if para:
+            for num, masked in _mask_paragraph_inline_code(para):
+                yield num, masked, "text", para_context
+            para.clear()
+
+    for number, raw_line, kind, context in markdown_lines(lines, normalized=True):
+        if kind != "text":
+            yield from flush()
+            yield number, raw_line, kind, context
+            continue
+        is_break = not raw_line.strip() or bool(heading_or_break.match(raw_line)) or bool(THEMATIC_BREAK.fullmatch(raw_line))
+        if is_break or (para and context != para_context):
+            yield from flush()
+        if is_break:
+            masked_single = _mask_paragraph_inline_code([(number, raw_line)])[0][1] if raw_line.strip() else raw_line
+            yield number, masked_single, "text", context
+        else:
+            para_context = context
+            para.append((number, raw_line))
+    yield from flush()
+
+
+def check_screenshot_placeholders(lines):
+    """Block leftover screenshot placeholder HTML comments and visible placeholder tags."""
+    findings = []
+    in_comment, is_directive = False, False
+    comment_segments: list[tuple[int, str]] = []
+    comment_matched = False
+    prev_kind, prev_context = None, None
+    detail = (
+        "正文禁止遗留待截图 HTML 占位注释或占位标记；本地可访问时直接截取高清真实画面并归档为无损 .webp，"
+        "缺少环境或凭据仅在对话中用编号清单确认"
+    )
+
+    def flush_comment():
+        nonlocal in_comment, is_directive, comment_matched
+        if not is_directive and not comment_matched and comment_segments:
+            joined = "\n".join(seg for _, seg in comment_segments)
+            if SCREENSHOT_COMMENT_PLACEHOLDER.search(joined):
+                first_line = next((ln for ln, seg in comment_segments if seg.strip()), comment_segments[0][0])
+                findings.append(Finding("ERROR", first_line, "截图占位", detail))
+        in_comment, is_directive, comment_matched = False, False, False
+        comment_segments.clear()
+
+    for number, raw_line, kind, context in _iter_masked_lines(lines):
+        if kind not in {"text", "comment"}:
+            flush_comment()
+            prev_kind, prev_context = kind, context
+            continue
+        if prev_kind == "comment" and kind == "text":
+            # Any block comment owned by markdown_lines ended at its closing tag or container exit.
+            flush_comment()
+        elif kind == "text" and prev_kind == "text" and context != prev_context:
+            flush_comment()
+        prev_kind, prev_context = kind, context
+
+        if kind == "comment" and in_comment and raw_line.lstrip().startswith("<!--"):
+            # A line-start block comment clears any unclosed inline comment opened on the prior line.
+            flush_comment()
+
+        rest = raw_line
+        visible_parts = []
+        line_reported = False
+        while rest:
+            if in_comment:
+                end = rest.find("-->")
+                if end < 0:
+                    segment, rest = rest, ""
+                else:
+                    segment, rest = rest[:end], rest[end + 3:]
+                if not is_directive:
+                    comment_segments.append((number, segment))
+                    if SCREENSHOT_COMMENT_PLACEHOLDER.search(segment):
+                        if not line_reported:
+                            findings.append(Finding("ERROR", number, "截图占位", detail))
+                            line_reported = True
+                        comment_matched = True
+                if end >= 0:
+                    flush_comment()
+            else:
+                code_match = INLINE_CODE.search(rest) if kind == "comment" else None
+                comment_idx = rest.find("<!--")
+                if code_match and (comment_idx < 0 or code_match.start() < comment_idx):
+                    visible_parts.append(rest[:code_match.start()])
+                    visible_parts.append("``")
+                    rest = rest[code_match.end():]
+                elif comment_idx >= 0:
+                    visible_parts.append(rest[:comment_idx])
+                    after = rest[comment_idx + 4:]
+                    in_comment = True
+                    is_directive = bool(re.match(r"^\s*formal-docs:", after, re.I))
+                    comment_segments.clear()
+                    comment_matched = False
+                    rest = after
+                else:
+                    visible_parts.append(rest)
+                    rest = ""
+
+        visible = "".join(visible_parts)
+        if not line_reported and visible and SCREENSHOT_PROSE_PLACEHOLDER.search(visible):
+            findings.append(Finding("ERROR", number, "截图占位", detail))
+
+    flush_comment()
     return findings
 
 
@@ -485,6 +645,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
     findings.extend(check_npm_commands(lines))
+    findings.extend(check_screenshot_placeholders(lines))
     findings.extend(check_fastapi_annotations(lines))
     findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_frontend_practices(lines, markdown_lines))

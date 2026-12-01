@@ -95,6 +95,7 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 - 实现代码的必要注释与 COM201：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
 - 前端（React／Vue）、Java、MySQL：[前端](frontend-tutorials.md)、[Java](java-tutorials.md)、[SQL](sql-tutorials.md)各自维护约定与机械边界。
 - npm 命令和 FastAPI 参数：[npm](command-validation.md#npm-命令闸门)、[FastAPI](python-gates.md#fastapi-参数声明闸门)各自维护主线写法与单块例外。
+- 课程开头、操作与运行截图（含正文禁止 `<!-- 待截图 -->` 等截图占位注释的机械阻断）：[课程笔记](course-notes.md#运行截图)。
 
 ## 人工核对与交付
 

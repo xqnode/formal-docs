@@ -35,7 +35,7 @@ metadata:
 | 开头与学习目的 | [开头入口](references/structure-template.md#开头的读者入口)及[教学推导](references/beginner-reasoning.md#固定复核流程灵活组织正文)；系列课及试读追加[课程开头与试读](references/course-notes.md#课程开头与试读) |
 | 局部改名 | [命名与字段解释](references/beginner-reasoning.md#命名与字段解释)，核对受影响引用、契约与必要回归 |
 | 代码审查或实现精简 | [代码审查入口](references/code-review.md)，先判断需求、职责与行为，再查对应技术细则 |
-| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)与[操作与运行](references/course-notes.md#操作与运行)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
+| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)、[操作与运行](references/course-notes.md#操作与运行)与[运行截图](references/course-notes.md#运行截图)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
 | 独立审核或甜点审改 | 在已授权范围加载[复审流程](references/review-loop.md)；普通任务不自动派代理，专项不扩成全篇闭环 |
 | 去 AI 味、顺句或中文自然表达 | 按[人工自查清单](references/chinese-fluency.md#人工自查清单)核对（局部只查受影响段落）；仅在用户要求或已授权时加载[可选跨模型 SOP](references/chinese-fluency.md#可选跨模型独立顺句-sop)，已授权修改后重跑 `--draft` |
 
@@ -50,6 +50,7 @@ metadata:
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
 | 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断，也不超出当前任务与课节范围强加非必要机制 |
 | 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；按[图型制作](references/diagrams.md#图型与制作)判断是否需要 `technical-diagrams` 技能，并按[渲染交付](references/diagrams.md#渲染与交付)核对 |
+| 界面展示与运行截图 | 读[运行截图](references/course-notes.md#运行截图)；本地环境可达时由代理直接截高分图并目检归档，不在正文留 `<!-- 待截图 -->` 占位 |
 
 ## 验证与交付
 

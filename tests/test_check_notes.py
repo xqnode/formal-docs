@@ -244,7 +244,7 @@ class CheckNotesTests(unittest.TestCase):
     def test_comment_block_resets_blank_line_run(self):
         note = self.write_note(
             "## 1. 标题\n\n正文。\n\n"
-            "<!-- 待截图 S01 | 页面 | 操作：提交 | 保留：结果 | 核对：有内容 -->\n\n"
+            "<!-- 注释块：用于验证注释块前后的空行重置 -->\n\n"
             "后续正文。\n"
         )
         self.assertFalse(any(f.kind == "空行" for f in check_file(note, {}, None, self.rules)))
@@ -492,6 +492,57 @@ class CheckNotesTests(unittest.TestCase):
         continuation = self.write_note("- > title\n  > ====\n")
         findings = check_file(continuation, {}, None, self.rules)
         self.assertEqual([(f.kind, f.line) for f in findings], [("H1", 2)])
+
+    def test_screenshot_placeholder_comments_and_tags_are_errors(self):
+        cases = [
+            ("<!-- 待截图 S01 | 网络面板 | 操作：提交 | 保留：payload | 核对：有字段 -->\n", 1),
+            ("<!--\n待截图 S02 | 列表页\n-->\n", 2),
+            ("<!--\nTODO：\n补截图\n-->\n", 2),
+            ("操作结果如下：<!-- 待截图 S03 -->\n", 1),
+            ("操作结果如下：<!--\n待截图 S04\n-->\n", 2),
+            ("> <!-- 待截图 S05 | 引用块内 -->\n", 1),
+            ("- <!-- 此处配图：状态流转 -->\n", 1),
+            ("<!-- TODO: 补截图 -->\n", 1),
+            ("![待截图：登录页面](图/login.webp)\n", 1),
+            ("![订单列表]()\n", 1),
+            ("待截图：订单列表\n", 1),
+            ("结果展示（待截图）如下。\n", 1),
+            ("本步骤待补截图后再核对。\n", 1),
+        ]
+        for text, expected_line in cases:
+            with self.subTest(text=text):
+                note = self.write_note(text)
+                hits = [f for f in check_file(note, {}, None, self.rules) if f.kind == "截图占位"]
+                self.assertEqual([(h.level, h.line) for h in hits], [("ERROR", expected_line)])
+
+    def test_valid_screenshots_inline_examples_and_directives_do_not_trigger_placeholder_error(self):
+        img_path = self.root / "图/19-对话阶段交接.webp"
+        img_path.parent.mkdir(parents=True, exist_ok=True)
+        img_path.write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+        note = self.write_note(
+            "## 1. 运行结果\n\n"
+            "不要在正文写 `<!-- 待截图 S01 -->` 或 `（待截图）` 占位标记。\n\n"
+            "跨行反引号语法示例：`<!--\n待截图 S01 -->` 仅作说明。\n\n"
+            "<!-- formal-docs: burden-gate-ignore rules=\"RD202\" reason=\"保留完整示例，不含待截图\" -->\n"
+            "```text\n结果日志\n```\n\n"
+            "```html\n<!-- 待截图 S01 | 示例代码块 -->\n```\n\n"
+            "    <!-- 待截图 S02 | 缩进代码块 -->\n\n"
+            "<!-- 等待截图插件就绪后保存结果 -->\n"
+            "系统会等待截图任务完成后返回图片路径。\n\n"
+            "![圈选待截图区域时的界面](图/region.webp)\n\n"
+            "![对话页展示查询分析结果与动作计划卡片](图/19-对话阶段交接.webp)\n"
+        )
+        findings = check_file(note, {}, None, self.rules)
+        self.assertFalse(any(f.kind == "截图占位" for f in findings))
+
+    def test_cli_draft_fails_on_screenshot_placeholder_comment(self):
+        note = self.write_note("## 1. 界面结果\n\n<!-- 待截图 S01 | 页面 | 保留：表格 -->\n")
+        result = subprocess.run(
+            [sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(note), "--draft"],
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[截图占位]", result.stdout)
 
 
 if __name__ == "__main__":
