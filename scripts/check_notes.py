@@ -59,6 +59,8 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\* *){3,}|(?:- *){3,}|(?:_ *){3,})[ \t]*$")
 HEADING_2 = re.compile(r"^##\s+(\d+)\.\s")
 HEADING_3 = re.compile(r"^###\s+(\d+)\.(\d+)\s")
+RAW_BR_TAG = re.compile(r"<br(?=\s|/|>)[^>]*>", re.I)
+GFM_TABLE_DIVIDER = re.compile(r"^(?=.*\|)\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 SCREENSHOT_COMMENT_PLACEHOLDER = re.compile(
     r"(?<!等)待(?:补)?截图|(?<!等)待(?:补|配)图|此处(?:截图|配图|补图)|(?:截图|图片)占位"
     r"|(?:TODO|FIXME)\s*[:：]?\s*(?:补?截图|配图)",
@@ -401,6 +403,129 @@ def check_screenshot_placeholders(lines):
     return findings
 
 
+def _strip_comments_for_br(line: str, in_comment: bool) -> tuple[str, bool]:
+    """Strip HTML comments from a line whose real inline code spans are already masked."""
+    parts = []
+    while line:
+        if in_comment:
+            end = line.find("-->")
+            if end < 0:
+                return "".join(parts), True
+            in_comment = False
+            line = line[end + 3:]
+        else:
+            start = line.find("<!--")
+            if start < 0:
+                parts.append(line)
+                break
+            parts.append(line[:start])
+            in_comment = True
+            line = line[start + 4:]
+    return "".join(parts), in_comment
+
+
+def _row_inline_code_with_comments(line: str, in_comment: bool) -> tuple[list[str], bool]:
+    """Return inline code interiors on one Markdown line while tracking HTML comments."""
+    code_spans = _inline_code_ranges(line)
+    inners: list[str] = []
+    pos, idx = 0, 0
+    while pos < len(line):
+        if in_comment:
+            end = line.find("-->", pos)
+            if end < 0:
+                return inners, True
+            in_comment = False
+            pos = end + 3
+            continue
+        while idx < len(code_spans) and code_spans[idx][0] < pos:
+            idx += 1
+        next_code = code_spans[idx] if idx < len(code_spans) else None
+        comment_idx = line.find("<!--", pos)
+        if next_code and (comment_idx < 0 or next_code[0] < comment_idx):
+            _, inner_start, inner_end, span_end = next_code
+            inners.append(line[inner_start:inner_end])
+            pos = span_end
+            idx += 1
+        elif comment_idx >= 0:
+            in_comment = True
+            pos = comment_idx + 4
+        else:
+            break
+    return inners, in_comment
+
+
+def check_markdown_rendering(lines) -> list[Finding]:
+    """Block raw <br> HTML tags and escaped pipes (\\|) inside Markdown table inline code."""
+    findings: list[Finding] = []
+    # 1. 检测正文与表格中裸露的 <br> / <br/> 标签（已跳过围栏、缩进代码、HTML 注释与行内反引号）。
+    in_comment = False
+    prev_context = None
+    for number, raw_line, kind, context in _iter_masked_lines(lines):
+        if kind != "text":
+            if kind == "comment":
+                in_comment = False
+            continue
+        if context != prev_context:
+            in_comment = False
+            prev_context = context
+        visible, in_comment = _strip_comments_for_br(raw_line, in_comment)
+        if visible and RAW_BR_TAG.search(visible):
+            findings.append(Finding(
+                "ERROR",
+                number,
+                "排版渲染",
+                "正文或表格禁止使用原始 <br> 换行标签（在部分预览器与课程站会裸露原标签）；请改用句号、分号或独立列表/段落",
+            ))
+
+    # 2. 检测 Markdown 表格行内反引号中的 `\|`（多数渲染器不会剥离反引号内的反斜杠）。
+    table_group: list[tuple[int, str, list[str]]] = []
+    group_context = None
+    in_comment = False
+    heading_rx = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+
+    def flush_table_group() -> None:
+        if len(table_group) < 2:
+            table_group.clear()
+            return
+        divider_idx = next(
+            (
+                idx for idx in range(1, len(table_group))
+                if GFM_TABLE_DIVIDER.fullmatch(table_group[idx][1]) and "|" in table_group[idx - 1][1]
+            ),
+            None,
+        )
+        if divider_idx is not None:
+            for ln, _, row_spans in table_group[divider_idx - 1:]:
+                if any(r"\|" in inner for inner in row_spans):
+                    findings.append(Finding(
+                        "ERROR",
+                        ln,
+                        "排版渲染",
+                        "表格行内反引号代码内禁止使用 `\\|` 转义竖线（多数渲染器会原样显示反斜杠）；"
+                        "请拆成多个反引号片段、改用文字「或」，或移出表格展示",
+                    ))
+        table_group.clear()
+
+    for number, raw_line, kind, context in markdown_lines(lines, normalized=True):
+        if kind != "text":
+            if kind == "comment":
+                in_comment = False
+            flush_table_group()
+            continue
+        if context != group_context:
+            in_comment = False
+            flush_table_group()
+            group_context = context
+        if not raw_line.strip() or heading_rx.match(raw_line) or THEMATIC_BREAK.fullmatch(raw_line):
+            flush_table_group()
+            _, in_comment = _row_inline_code_with_comments(raw_line, in_comment)
+            continue
+        inners, in_comment = _row_inline_code_with_comments(raw_line, in_comment)
+        table_group.append((number, raw_line, inners))
+    flush_table_group()
+    return findings
+
+
 def check_npm_commands(lines):
     """Keep npm.cmd out of the teaching mainline, with a local troubleshooting exception."""
     token = re.compile(r"(?<![\w.-])npm\.cmd(?![\w.-])", re.IGNORECASE)
@@ -646,6 +771,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(check_h1(lines))
     findings.extend(check_npm_commands(lines))
     findings.extend(check_screenshot_placeholders(lines))
+    findings.extend(check_markdown_rendering(lines))
     findings.extend(check_fastapi_annotations(lines))
     findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_frontend_practices(lines, markdown_lines))

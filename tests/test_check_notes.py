@@ -544,6 +544,49 @@ class CheckNotesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("[截图占位]", result.stdout)
 
+    def test_raw_br_tags_in_prose_and_tables_fail(self):
+        cases = [
+            ("正文第一行<br>正文第二行\n", 1),
+            ("| 场景 | 说明 |\n| --- | --- |\n| 重试 | 第一步<br/>第二步 |\n", 3),
+            ("| 场景 | 说明 |\n| --- | --- |\n| 重试 | 第一步<BR />第二步 |\n", 3),
+            ("> 引用里的换行<br>会被拦截\n", 1),
+        ]
+        for text, expected_line in cases:
+            with self.subTest(text=text):
+                note = self.write_note(text)
+                hits = [f for f in check_file(note, {}, None, self.rules) if f.kind == "排版渲染"]
+                self.assertEqual([(h.level, h.line) for h in hits], [("ERROR", expected_line)])
+
+    def test_escaped_pipe_inside_table_inline_code_fails(self):
+        note = self.write_note(
+            "## 1. 接口说明\n\n"
+            "字段约束如下：\n"
+            "| 接口 | 参数 |\n"
+            "| --- | --- |\n"
+            "| `POST /feedback` | `{\"rating\": 1 \\| -1}` |\n"
+            "| 按钮状态 | `` `confirming \\|\\| !done` `` |\n"
+        )
+        hits = [f for f in check_file(note, {}, None, self.rules) if f.kind == "排版渲染"]
+        self.assertEqual([(h.level, h.line) for h in hits], [("ERROR", 6), ("ERROR", 7)])
+
+    def test_safe_br_and_pipe_contexts_are_allowed(self):
+        note = self.write_note(
+            "## 1. 渲染说明\n\n"
+            "文档写法里不要写 `<br>` 或 `<br/>`，`branch`、`<!-- <br> -->` 也不应误报。\n\n"
+            "跨行示例：`<br\n/>` 也不应误报。\n\n"
+            "<!--\n多行注释里允许写 <br>\n-->\n\n"
+            "正则说明：`grep 'foo\\|bar'` 在普通段落中不受表格限制。\n\n"
+            "```mermaid\nflowchart TD\n  A[\"第一行<br/>第二行\"] --> B[\"完成\"]\n```\n\n"
+            "```html\n<p>第一行<br>第二行</p>\n```\n\n"
+            "| 条件 | 写法 |\n"
+            "| --- | --- |\n"
+            "| 逻辑或 | `confirming` 或 `!done` |\n"
+            "| 非代码竖线 | a \\| b |\n"
+            "| 注释中代码 | <!-- `x \\| y` --> `normal` |\n"
+        )
+        hits = [f for f in check_file(note, {}, None, self.rules) if f.kind == "排版渲染"]
+        self.assertEqual(hits, [])
+
 
 if __name__ == "__main__":
     unittest.main()
