@@ -32,6 +32,7 @@ BURDEN_REPEAT_MIN_LINES = 35
 PROSE_BRICK_CHARS = 400
 PROSE_PAREN_CHARS = 80
 PROSE_INLINE_CODE_SPANS = 15
+PROSE_TABLE_CELL_CHARS = 180
 BURDEN_DATA_LANGUAGES = frozenset({
     "json", "jsonc", "yaml", "yml", "toml", "xml",
     "text", "txt", "output", "plain", "log", "csv",
@@ -1453,11 +1454,89 @@ def _overlong_parens(paren_text: str) -> list[tuple[int, int]]:
     return hits
 
 
-def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
-    """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), and dense inline code (RD303).
+GFM_SHORT_TABLE_DIVIDER = re.compile(r"^(?=.*\|)\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+_YAML_FRONTMATTER_LINE = re.compile(r"^[A-Za-z0-9_.-]+\s*:")
 
-    Inspects ordinary prose paragraphs only, skipping fences, tables, images,
-    HTML comments, lists, quotes, headings, thematic breaks, and link URLs.
+
+def _yaml_frontmatter_end(lines: list[str]) -> int:
+    """Return closing line number of a real YAML frontmatter block, or 0 if absent."""
+    if len(lines) < 3 or lines[0] != "---":
+        return 0
+    if not _YAML_FRONTMATTER_LINE.match(lines[1]):
+        return 0
+    for idx, raw_line in enumerate(lines[1:], 2):
+        if raw_line in {"---", "..."}:
+            return idx
+    return 0
+
+
+def _extract_tables_from_group(group: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Extract header and body rows from GFM tables inside one contiguous text group."""
+    rows: list[tuple[int, str]] = []
+    idx = 0
+    total = len(group)
+    while idx < total:
+        if idx + 1 < total:
+            header_line = group[idx][1]
+            divider_line = group[idx + 1][1]
+            if (
+                "|" in header_line
+                and (ANY_TABLE_DIVIDER.fullmatch(divider_line) or GFM_SHORT_TABLE_DIVIDER.fullmatch(divider_line))
+                and len(_table_cells(header_line)) == len(_table_cells(divider_line))
+            ):
+                rows.append(group[idx])
+                idx += 2
+                while idx < total and "|" in group[idx][1]:
+                    rows.append(group[idx])
+                    idx += 1
+                continue
+        idx += 1
+    return rows
+
+
+def _markdown_table_rows(text: str, scanner) -> list[tuple[int, str]]:
+    """Collect GFM table header and body rows outside frontmatter, fences, and comments."""
+    lines = text.splitlines()
+    frontmatter_end = _yaml_frontmatter_end(lines)
+
+    rows: list[tuple[int, str]] = []
+    group: list[tuple[int, str]] = []
+    group_context = None
+
+    def flush() -> None:
+        if not group:
+            return
+        rows.extend(_extract_tables_from_group(group))
+        group.clear()
+
+    for number, raw, kind, context in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind != "text":
+            flush()
+            continue
+        if context != group_context:
+            flush()
+            group_context = context
+        if (
+            not raw.strip()
+            or HEADING.match(raw)
+            or THEMATIC_BREAK_LINE.fullmatch(raw)
+            or SETEXT_UNDERLINE_LINE.fullmatch(raw)
+        ):
+            flush()
+            continue
+        group.append((number, raw))
+    flush()
+    return rows
+
+
+def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
+    """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), dense inline code (RD303),
+    and bloated Markdown table cells (RD304).
+
+    RD301-RD303 inspect ordinary prose paragraphs only; RD304 inspects GFM table cells
+    outside frontmatter, code blocks, and comments (stripping URLs and formatting markers).
     """
     text = normalized_source(text)
     findings: list[tuple[str, int, str, str]] = []
@@ -1482,4 +1561,13 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
                 f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"
                 "符号过密易增加扫读负担，可酌情改用参数对照表或短列表",
             ))
+    for line_no, row_text in _markdown_table_rows(text, scanner):
+        for col_idx, cell_text in enumerate(_table_cells(row_text), 1):
+            cell_chars, _, _ = _clean_paragraph_for_readability(cell_text)
+            if cell_chars >= PROSE_TABLE_CELL_CHARS:
+                findings.append((
+                    "WARN", line_no, "段落可读性",
+                    f"RD304 表格第 {col_idx} 列单元格达 {cell_chars} 字（建议不超过 {PROSE_TABLE_CELL_CHARS - 1} 字）；"
+                    "单元格过长易造成窄栏折行和扫读困难，建议精简为关键结论，长说明移至表下列表或正文",
+                ))
     return findings

@@ -33,9 +33,22 @@ if __package__:
     from .java_gates import check_java_practices
     from .python_gates import check_python_practices
     from .sql_gates import check_sql_practices
-    from .reading_burden import _inline_code_ranges, analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
+    from .reading_burden import (
+        BARE_URL_RE,
+        INLINE_LINK_RE,
+        PROSE_HTML_TAG_RE,
+        REF_LINK_RE,
+        _inline_code_ranges,
+        _yaml_frontmatter_end,
+        analyze as analyze_reading,
+        check_burden_gates,
+        check_prose_readability,
+        document_report,
+        normalized_source,
+        report_template,
+        review_errors,
+    )
     from .carry import carry_minimal, carry_reading, summary as carry_summary
-    from .reading_burden import normalized_source
 else:
     import check_minimal as minimal_gate
     from code_comments import check_code_comments
@@ -45,9 +58,22 @@ else:
     from java_gates import check_java_practices
     from python_gates import check_python_practices
     from sql_gates import check_sql_practices
-    from reading_burden import _inline_code_ranges, analyze as analyze_reading, check_burden_gates, check_prose_readability, document_report, report_template, review_errors
+    from reading_burden import (
+        BARE_URL_RE,
+        INLINE_LINK_RE,
+        PROSE_HTML_TAG_RE,
+        REF_LINK_RE,
+        _inline_code_ranges,
+        _yaml_frontmatter_end,
+        analyze as analyze_reading,
+        check_burden_gates,
+        check_prose_readability,
+        document_report,
+        normalized_source,
+        report_template,
+        review_errors,
+    )
     from carry import carry_minimal, carry_reading, summary as carry_summary
-    from reading_burden import normalized_source
 
 # ---- 规则与 Markdown 结构 ---------------------------------------------------
 
@@ -759,6 +785,129 @@ def check_fastapi_annotations(lines):
     return findings
 
 
+def _compile_scoped_prose_rules(
+    items: list,
+    default_suggestion: str,
+) -> list[tuple[re.Pattern[str], re.Pattern[str] | None, str]]:
+    """Compile prose rules with optional compound-word exclude patterns."""
+    if not isinstance(items, list):
+        raise TypeError("规则列表必须是数组")
+    compiled: list[tuple[re.Pattern[str], re.Pattern[str] | None, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise TypeError("规则项必须是对象")
+        rx = re.compile(item["pattern"])
+        exclude_raw = item.get("exclude")
+        ex_rx = re.compile(exclude_raw) if exclude_raw else None
+        suggestion = item.get("suggestion", default_suggestion)
+        if not isinstance(suggestion, str):
+            raise TypeError("suggestion 必须是字符串")
+        compiled.append((rx, ex_rx, suggestion))
+    return compiled
+
+
+STRICT_LINK_REF_DEF_LINE = re.compile(
+    r'^\s*\[[^\]\n]+\]:\s*(?:<[^<>\n]+>|(?:https?://|/|(?:\./|\.\./)|#)[^\s]+)'
+    r'(?:\s+(?:"[^"\n]*"|\'[^\'\n]*\'|\([^)\n]*\)))?\s*$'
+)
+
+
+def _mask_prose_urls(line: str) -> str:
+    """Strip Markdown link/image URL targets, ref targets, bare URLs, and HTML tags."""
+    if STRICT_LINK_REF_DEF_LINE.fullmatch(line):
+        return ""
+    text = line
+    # Unwrap nested inline links/images such as [![alt](img)](href) while keeping visible text.
+    for _ in range(3):
+        updated = INLINE_LINK_RE.sub(r"\1", text)
+        if updated == text:
+            break
+        text = updated
+    text = REF_LINK_RE.sub(r"\1", text)
+    text = BARE_URL_RE.sub("", text)
+    return PROSE_HTML_TAG_RE.sub("", text)
+
+
+def _check_ai_fluff_and_jargon(
+    lines: list[str],
+    ai_fluff_rules: list[tuple[re.Pattern[str], re.Pattern[str] | None, str]],
+    jargon_rules: list[tuple[re.Pattern[str], re.Pattern[str] | None, str]],
+    prose_languages: set[str],
+) -> list[Finding]:
+    """Check reader-facing prose for empty AI fluff (ERROR) and context-dependent jargon (WARN)."""
+    if not ai_fluff_rules and not jargon_rules:
+        return []
+    frontmatter_end = _yaml_frontmatter_end(lines)
+
+    findings: list[Finding] = []
+    scan_text_fence = False
+    in_comment = False
+    prev_context = None
+
+    for number, raw_line, kind, context in _iter_masked_lines(lines):
+        if number <= frontmatter_end:
+            continue
+        if kind == "open":
+            scan_text_fence = context in prose_languages
+            in_comment = False
+            continue
+        if kind == "close":
+            scan_text_fence = False
+            in_comment = False
+            continue
+        if kind == "body":
+            if not scan_text_fence or not raw_line.strip():
+                continue
+            visible, in_comment = _strip_comments_for_br(strip_inline(raw_line), in_comment)
+        elif kind == "comment":
+            visible, in_comment = _strip_comments_for_br(strip_inline(raw_line), in_comment)
+        elif kind == "text":
+            if context != prev_context:
+                in_comment = False
+                prev_context = context
+            if not raw_line.strip():
+                in_comment = False
+                continue
+            visible, in_comment = _strip_comments_for_br(raw_line, in_comment)
+        else:
+            in_comment = False
+            continue
+
+        if not visible.strip():
+            continue
+        prose = _mask_prose_urls(visible)
+        if not prose.strip():
+            continue
+
+        error_spans: list[tuple[int, int]] = []
+        for rx, ex_rx, suggestion in ai_fluff_rules:
+            ex_spans = [(ex.start(), ex.end()) for ex in ex_rx.finditer(prose)] if ex_rx else []
+            for m in rx.finditer(prose):
+                start, end = m.start(), m.end()
+                if any(max(es, start) < min(ee, end) for es, ee in ex_spans):
+                    continue
+                if any(max(start, os) < min(end, oe) for os, oe in error_spans):
+                    continue
+                error_spans.append((start, end))
+                findings.append(Finding("ERROR", number, "AI套话", f"“{m.group(0)}” → {suggestion}"))
+
+        warn_spans: list[tuple[int, int]] = []
+        for rx, ex_rx, suggestion in jargon_rules:
+            ex_spans = [(ex.start(), ex.end()) for ex in ex_rx.finditer(prose)] if ex_rx else []
+            for m in rx.finditer(prose):
+                start, end = m.start(), m.end()
+                if any(max(es, start) < min(ee, end) for es, ee in ex_spans):
+                    continue
+                if any(max(start, os) < min(end, oe) for os, oe in error_spans):
+                    continue
+                if any(max(start, os) < min(end, oe) for os, oe in warn_spans):
+                    continue
+                warn_spans.append((start, end))
+                findings.append(Finding("WARN", number, "黑话抽象", f"“{m.group(0)}”：{suggestion}"))
+
+    return findings
+
+
 def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = None,
                *, person_style: str | None = None, config_dir: Path | None = None) -> list[Finding]:
     if config_dir is None and isinstance(cfg, dict) and "allow_details" in cfg and path.is_absolute():
@@ -834,6 +983,8 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
         context_rules = [(re.compile(item["pattern"]), item.get("suggestion", "检查语境")) for item in rules["context_warn"]]
         spoken_rules = [re.compile(re.escape(word)) for word in rules["spoken_warn"]]
         filler_rules = [re.compile(re.escape(word)) for word in rules["filler_info"]]
+        ai_fluff_rules = _compile_scoped_prose_rules(rules.get("ai_fluff_error", []), "改为具体实现、规则或可核对结果")
+        jargon_rules = _compile_scoped_prose_rules(rules.get("jargon_warn", []), "按语境改用大白话说明具体机制")
         pronoun_pattern = rules.get("pronoun_pattern", "[你我您]")
         if selected_person_style == "instructional":
             pronoun_pattern = r"我(?!们)"
@@ -843,6 +994,9 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     except (KeyError, TypeError, re.error) as exc:
         findings.append(Finding("ERROR", 0, "规则配置", f"default-rules.json 格式或正则无效：{exc}"))
         return findings
+
+    prose_languages = {lang.lower() for lang in rules.get("prose_fence_languages", [])}
+    findings.extend(_check_ai_fluff_and_jargon(lines, ai_fluff_rules, jargon_rules, prose_languages))
 
     # 自动模式只在文档采用编号标题时启用；片段可用 first_heading_number 指定起始号。
     numbering = cfg.get("numbered_headings", "auto")
@@ -868,7 +1022,6 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     scan_text_fence = False
     flow_fence_line = 0
     flow_arrow_lines = 0
-    prose_languages = {lang.lower() for lang in rules.get("prose_fence_languages", [])}
     blank_run = 0
     quote_styles: dict[str, list[int]] = {"straight": [], "curly": [], "corner": []}
 

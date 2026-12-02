@@ -587,6 +587,142 @@ class CheckNotesTests(unittest.TestCase):
         hits = [f for f in check_file(note, {}, None, self.rules) if f.kind == "排版渲染"]
         self.assertEqual(hits, [])
 
+    def test_ai_fluff_phrases_are_errors_and_block_draft_cli(self):
+        note = self.write_note(
+            "## 1. 接入说明\n\n"
+            "前 18 节已经搭完全栈底座，也走熟了页面、路由与常规接口的写法。\n"
+            "先帮助读者建立全局认知，再守住安全底线。\n"
+            "综上所述，这套底层逻辑可以无缝接入并实现全链路赋能，为后续打下坚实基础。\n"
+            "此外支持全链路打通，绝不会重复触发冗余告警。\n"
+        )
+        findings = check_file(note, {}, None, self.rules)
+        ai_errors = [f for f in findings if f.kind == "AI套话"]
+        jargon_warns = [f for f in findings if f.kind == "黑话抽象"]
+        fillers = [f for f in findings if f.kind == "套话"]
+
+        self.assertTrue(all(f.level == "ERROR" for f in ai_errors))
+        # L3 catches both 搭完全栈底座 and 走熟了...写法
+        l3_details = [f.detail for f in ai_errors if f.line == 3]
+        self.assertEqual(len(l3_details), 2, l3_details)
+        self.assertTrue(any("搭完全栈底座" in d for d in l3_details))
+        self.assertTrue(any("走熟了" in d for d in l3_details))
+        # L4 catches both 建立全局认知 and 守住安全底线
+        l4_details = [f.detail for f in ai_errors if f.line == 4]
+        self.assertEqual(len(l4_details), 2, l4_details)
+        # L5/L6: overlapping spans (全链路赋能 / 全链路打通 / 综上所述) do not double-fire WARN or INFO
+        self.assertEqual([f for f in ai_errors if f.line == 6 and "全链路打通" in f.detail], [f for f in ai_errors if f.line == 6])
+        self.assertEqual(jargon_warns, [])
+        self.assertEqual(fillers, [])
+
+        result = subprocess.run(
+            [sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(note), "--draft"],
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[AI套话]", result.stdout)
+
+    def test_jargon_terms_are_warnings_with_plain_chinese_suggestions(self):
+        note = self.write_note(
+            "## 1. 记录方式\n\n"
+            "通过旁路方式实现零侵入日志，按天分桶并统一统计口径与接口契约。\n"
+            "这套闭环方案配合兜底处理，完成服务解耦并打通数据查询，统一在入口收口。\n"
+            "全链路耗时可控，内存水位稳定，大幅提升响应速度，让结果一目了然。\n"
+        )
+        findings = check_file(note, {}, None, self.rules)
+        self.assertFalse(any(f.level == "ERROR" for f in findings), [(f.level, f.kind, f.detail) for f in findings])
+        warns = [f for f in findings if f.kind == "黑话抽象"]
+        self.assertTrue(all(f.level == "WARN" and "：" in f.detail for f in warns))
+        joined = "\n".join(f.detail for f in warns)
+        for token in ("旁路", "零侵入", "分桶", "口径", "契约", "闭环", "兜底", "解耦", "打通", "收口", "全链路", "水位", "大幅提升", "一目了然"):
+            self.assertIn(f"“{token}”", joined)
+
+        result = subprocess.run(
+            [sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(note), "--draft"],
+            capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("[黑话抽象]", result.stdout)
+
+    def test_normal_technical_terms_and_non_prose_contexts_are_not_false_positives(self):
+        note = self.write_note(
+            "---\n"
+            "title: 全栈底座与零侵入配置\n"
+            "---\n\n"
+            "## 1. 系统架构与分布式链路追踪\n\n"
+            "系统架构采用分布式链路追踪与全链路压测，配合令牌桶限流、漏桶整形和哈希桶索引。\n"
+            "查询层需要防止缓存穿透，避免内网穿透配置泄露，页面保持表格左对齐并防止点击穿透，并通过契约测试校验返回结构。\n"
+            "商品示例包含充电底座、散热底座和硬件旁路电容；流式任务按水位线推进，模型基于权重矩阵计算相似度。\n"
+            "反引号示例不报错：`全栈底座`、`零侵入` 与跨行 `示例\n建立全局认知`。\n"
+            "注释不报错：<!-- 守住底线 --> 以及多行 <!--\n总而言之，搭完全栈底座。\n--> 结束。\n"
+            "链接与图片地址不报错：![流程图](图/19-全闭环与全栈底座.webp)、[查看说明](https://example.com/全栈底座/零侵入) 与 [ref][r1]。\n\n"
+            "[r1]: https://example.com/守住底线\n\n"
+            "```python\n"
+            "# 搭完全栈底座，零侵入旁路分桶\n"
+            "x = '建立全局认知'\n"
+            "```\n\n"
+            "    缩进代码：全栈底座与守住底线\n"
+        )
+        findings = check_file(note, {}, None, self.rules)
+        style_hits = [f for f in findings if f.kind in {"AI套话", "黑话抽象"}]
+        self.assertEqual(style_hits, [], [(f.level, f.line, f.kind, f.detail) for f in style_hits])
+
+    def test_word_boundaries_and_markdown_edge_cases_from_review(self):
+        # 1. Substring word boundaries and table pipes must NOT false-positive.
+        safe_note = self.write_note(
+            "## 1. 正常边界词\n\n"
+            "读取磁盘活动时间，再下拉通知栏查看「天赋能力」。\n"
+            "此设置通过接口径直传入；点击修改「接收口令」按钮。\n"
+            "搭建充电底座后，为后续请求打上基础标签；在底层逻辑卷上建立文件系统。\n"
+            "采用哈希分桶并在异常日志中并不难发现问题。\n\n"
+            "| 为后续 | 打下基础 |\n"
+            "| --- | --- |\n"
+            "| 正常项 | 说明 |\n",
+            "safe.md",
+        )
+        safe_hits = [f for f in check_file(safe_note, {}, None, self.rules) if f.kind in {"AI套话", "黑话抽象"}]
+        self.assertEqual(safe_hits, [], [(f.level, f.line, f.kind, f.detail) for f in safe_hits])
+
+        # 2. Math comparison < ... >, [标签]: prose, trailing prose after <!-- -->,
+        #    unclosed <!-- before blank line, and leading --- non-frontmatter must STILL be caught!
+        tricky_note = self.write_note(
+            "---\n"
+            "## 1. 误吞防护\n\n"
+            "在 1 < x 且系统采用全栈底座时，检查 y > 0。\n"
+            "[状态]: 先检查输入再建立全局认知。\n"
+            "<!-- 隐藏注释 --> 综上所述。\n"
+            "这一段以未配对的 <!-- 结束。\n\n"
+            "总而言之，不应被漏检。\n"
+            "---\n",
+            "tricky.md",
+        )
+        tricky_hits = [(f.line, f.kind, f.detail) for f in check_file(tricky_note, {}, None, self.rules) if f.kind == "AI套话"]
+        self.assertEqual([ln for ln, _, _ in tricky_hits], [4, 5, 6, 9], tricky_hits)
+
+    def test_markdown_prose_fence_and_legacy_rules_dict_work(self):
+        note = self.write_note(
+            "## 1. 写作示例\n\n"
+            "```markdown\n"
+            "这里建立全局认知，采用零侵入方案。\n"
+            "```\n"
+        )
+        findings = check_file(note, {}, None, self.rules)
+        self.assertTrue(any(f.kind == "AI套话" and f.level == "ERROR" and f.line == 4 for f in findings))
+        self.assertTrue(any(f.kind == "黑话抽象" and f.level == "WARN" and f.line == 4 for f in findings))
+
+        legacy_rules = {
+            "internal_error": [],
+            "context_warn": [],
+            "spoken_warn": [],
+            "filler_info": [],
+            "pronoun_pattern": "[你我您]",
+            "prose_fence_languages": ["markdown", "md"],
+        }
+        self.assertEqual(check_file(note, {}, None, legacy_rules), [])
+
+        bad_rules = dict(legacy_rules, ai_fluff_error=[{"pattern": "[unclosed"}])
+        bad_findings = check_file(note, {}, None, bad_rules)
+        self.assertTrue(any(f.kind == "规则配置" and f.level == "ERROR" for f in bad_findings))
+
 
 if __name__ == "__main__":
     unittest.main()

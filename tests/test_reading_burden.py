@@ -786,7 +786,7 @@ class ProseReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(check_prose_readability(normal, markdown_lines), [])
 
-        # Non-prose containers (fences, 1-col & 2-col tables, tables without blank line, images, comments, quotes, lists, headings, Setext) are skipped.
+        # Non-prose containers (fences, tables, images, comments, quotes, lists, headings, Setext) do NOT trigger RD301.
         long_text = "这是一段超过四百字的内容用于验证非自然段容器不会被误报。" * 20
         non_prose = (
             f"## {long_text}\n\n"
@@ -801,7 +801,9 @@ class ProseReadabilityTests(unittest.TestCase):
             f"- ![图](icon.png) {long_text}\n\n"
             f"- 列表首行\n{long_text}\n"
         )
-        self.assertEqual(check_prose_readability(non_prose, markdown_lines), [])
+        non_prose_findings = check_prose_readability(non_prose, markdown_lines)
+        self.assertFalse(any("RD301" in msg for _, _, _, msg in non_prose_findings), non_prose_findings)
+        self.assertEqual(sum("RD304" in msg for _, _, _, msg in non_prose_findings), 3)
 
         # Thematic break (***) splits adjacent 210-char paragraphs; mismatched table divider does not hide 400-char prose.
         half = "这是两百一十字的普通解释段落用于验证分隔线会独立拆分段落避免合并。" * 7
@@ -893,22 +895,63 @@ class ProseReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(check_prose_readability(table_20, markdown_lines), [])
 
+    def test_rd304_flags_overlong_table_cell_and_ignores_urls_or_short_cells(self):
+        long_cell = "这段说明把前提、接口约束、并发锁顺序、异常回滚逻辑与页面刷新现象全部塞进了单个表格单元格里。" * 5
+        self.assertGreaterEqual(len(long_cell), 180)
+        long_url = "https://github.com/example/repo/blob/main/" + "subdir/" * 35 + "file.py"
+        doc = (
+            "## 表格核对\n\n"
+            "| 场景 | 处理说明 |\n"
+            "| --- | --- |\n"
+            f"| 正常短格 | [file.py]({long_url}) <!-- {'注释' * 120} --> **简短结论**，仅交代核对入口。 |\n"
+            f"| 过长单元格 | {long_cell} |\n\n"
+            "> | 引用表 | 说明 |\n"
+            "> | --- | --- |\n"
+            f"> | 嵌套过长 | {long_cell} |\n\n"
+            "```markdown\n"
+            "| 示例 | 说明 |\n"
+            "| --- | --- |\n"
+            f"| 围栏内 | {long_cell} |\n"
+            "```\n\n"
+            f"普通段落里的竖线 | {long_cell[:190]} | 不算表格。\n"
+        )
+        findings = check_prose_readability(doc, markdown_lines)
+        rd304 = [item for item in findings if "RD304" in item[3]]
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in rd304], [("WARN", 6), ("WARN", 10)], rd304)
+        self.assertIn("第 2 列", rd304[0][3])
+        self.assertIn("第 2 列", rd304[1][3])
+
+        # Short GFM delimiter (| :-: | - |) and leading --- non-frontmatter still trigger RD304.
+        short_delim = (
+            "---\n"
+            "## 说明\n\n"
+            "| 字段 | 说明 |\n"
+            "| :-: | - |\n"
+            f"| 过长 | {long_cell} |\n"
+            "---\n"
+        )
+        short_rd304 = [item for item in check_prose_readability(short_delim, markdown_lines) if "RD304" in item[3]]
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in short_rd304], [("WARN", 6)], short_rd304)
+
     def test_check_notes_draft_reports_rd301_rd302_rd303_without_failing_exit_code(self):
         long_inner = (
             "这里补充说明了多个背景条件与环境限制以及版本差异还有前置数据准备和权限边界与并发校验及失败回滚等关键注意要点"
             "同时交代了配置文件与数据库表的对应关系确保读者在执行命令前不会遗漏任何前提参数"
         )
+        long_cell = "这段表格说明把多个步骤的输入参数、校验规则、回滚条件与异常提示全部堆在一个单元格里。" * 5
         doc = (
             "## 检查示例\n\n"
             + "这是连续解释机制与边界条件的内容。" * 24 + "\n\n"
             + f"操作说明（{long_inner}）完成。\n\n"
-            + "，".join(f"`sym_{i}`" for i in range(16)) + "。\n"
+            + "，".join(f"`sym_{i}`" for i in range(16)) + "。\n\n"
+            + f"| 项 | 说明 |\n| --- | --- |\n| 过长 | {long_cell} |\n"
         )
         res = self.run_cli(doc, "--draft")
         self.assertEqual(res.returncode, 0, res.stdout)
         self.assertIn("RD301", res.stdout)
         self.assertIn("RD302", res.stdout)
         self.assertIn("RD303", res.stdout)
+        self.assertIn("RD304", res.stdout)
 
 
 if __name__ == "__main__":
