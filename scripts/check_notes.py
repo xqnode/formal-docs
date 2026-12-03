@@ -623,6 +623,45 @@ def check_npm_commands(lines):
     return findings
 
 
+def check_os_specific_commands(lines):
+    """Warn when mainline shell code fences rely on OS-exclusive commands."""
+    shell_langs = {"bash", "sh", "shell", "zsh", "powershell", "pwsh", "ps1", "cmd", "bat"}
+    token = re.compile(
+        r"(?<![\w.-])(?:Set-Clipboard|pbcopy|xclip|wl-copy|Invoke-RestMethod|Invoke-WebRequest|Get-Content|Set-Content)(?![\w.-])",
+        re.IGNORECASE,
+    )
+    findings = []
+    trouble_level, fence_lang = None, ""
+
+    for number, line, kind, context in markdown_lines(lines, normalized=True):
+        if kind == "text" and not context:
+            heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)", line)
+            if heading:
+                level, title = len(heading[1]), heading[2]
+                if trouble_level is not None and level <= trouble_level:
+                    trouble_level = None
+                if re.search(r"排错|排查|故障|常见问题|报错|troubleshoot", title, re.I):
+                    trouble_level = level
+        elif kind == "open":
+            fence_lang = context
+        elif kind in {"close", "unclosed"}:
+            fence_lang = ""
+        elif kind == "body" and fence_lang in shell_langs and trouble_level is None:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if fence_lang in {"cmd", "bat"} and re.match(r"^(?:rem(?:\s|$)|::)", stripped, re.I):
+                continue
+            match = token.search(line)
+            if match:
+                findings.append(Finding(
+                    "WARN", number, "跨平台命令",
+                    f"CMD202 检测到单系统专属命令“{match.group(0)}”；优先改为 Windows / macOS / Linux "
+                    "通用的跨平台命令（如用 uv run --locked python 写系统临时 UTF-8 文件或跨平台 CLI）",
+                ))
+    return findings
+
+
 def review_hints(lines, cfg):
     """Optional, non-authoritative reminders for links and troubleshooting references."""
     findings, trouble_level, ordinary, candidates = [], None, [], []
@@ -919,6 +958,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
     findings.extend(check_npm_commands(lines))
+    findings.extend(check_os_specific_commands(lines))
     findings.extend(check_screenshot_placeholders(lines))
     findings.extend(check_markdown_rendering(lines))
     findings.extend(check_fastapi_annotations(lines))
