@@ -28,6 +28,7 @@ if __package__:
     from . import check_minimal as minimal_gate
     from .code_comments import check_code_comments
     from .code_complexity import check_code_complexity
+    from .doc_complexity import analyze_doc_complexity, check_doc_complexity, format_doc_profile
     from .function_docstrings import check_function_docstrings
     from .evidence_framing import check_evidence_framing
     from .frontend_gates import check_frontend_practices
@@ -54,6 +55,7 @@ else:
     import check_minimal as minimal_gate
     from code_comments import check_code_comments
     from code_complexity import check_code_complexity
+    from doc_complexity import analyze_doc_complexity, check_doc_complexity, format_doc_profile
     from function_docstrings import check_function_docstrings
     from evidence_framing import check_evidence_framing
     from frontend_gates import check_frontend_practices
@@ -950,7 +952,8 @@ def _check_ai_fluff_and_jargon(
 
 
 def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = None,
-               *, person_style: str | None = None, config_dir: Path | None = None) -> list[Finding]:
+               *, person_style: str | None = None, config_dir: Path | None = None,
+               profile_out: list[str] | None = None) -> list[Finding]:
     if config_dir is None and isinstance(cfg, dict) and "allow_details" in cfg and path.is_absolute():
         _, config_dir = load_config_with_dir(None, path)
     raw = path.read_bytes()
@@ -974,6 +977,10 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=config_dir))
     findings.extend(Finding(*item) for item in check_prose_readability(text, markdown_lines))
+    doc_metrics, doc_findings = analyze_doc_complexity(text, markdown_lines, cfg)
+    findings.extend(Finding(*item) for item in doc_findings)
+    if profile_out is not None:
+        profile_out.append(format_doc_profile(doc_metrics))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
                     for c in analyze_reading(text, markdown_lines, cfg)["candidates"])
@@ -1276,10 +1283,14 @@ def main() -> int:
                 print(f"[error] 文件不存在：{p}", file=sys.stderr)
                 total["ERROR"] += 1
                 continue
+            profile_lines: list[str] = []
             try:
                 cfg, cfg_dir = load_config_with_dir(args.config, p)
-                findings = check_file(p, cfg, args.space, rules, person_style=args.person_style, config_dir=cfg_dir)
-                text = p.read_text(encoding="utf-8-sig")
+                findings = check_file(
+                    p, cfg, args.space, rules,
+                    person_style=args.person_style, config_dir=cfg_dir, profile_out=profile_lines,
+                )
+                text = p.read_bytes().decode("utf-8-sig", errors="replace")
                 document = document_report(p, text, markdown_lines, cfg)
                 documents.append(document)
                 texts[document["path"]] = normalized_source(text)
@@ -1292,6 +1303,8 @@ def main() -> int:
                 findings = [Finding("ERROR", 0, "配置", str(exc))]
             findings.sort(key=lambda x: (order[x.level], x.line))
             print(f"\n=== {p} ===")
+            if profile_lines:
+                print(f"  {profile_lines[0]}")
             if not findings:
                 print("  通过：未发现机械问题")
             for x in findings:

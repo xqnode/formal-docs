@@ -33,6 +33,10 @@ PROSE_BRICK_CHARS = 400
 PROSE_PAREN_CHARS = 80
 PROSE_INLINE_CODE_SPANS = 15
 PROSE_TABLE_CELL_CHARS = 180
+PROSE_SENTENCE_CHARS = 200
+PROSE_SENTENCE_CODE_CAP = 8
+PROSE_LIST_WALL_CHARS = 1200
+PROSE_LIST_WALL_ITEMS = 6
 BURDEN_DATA_LANGUAGES = frozenset({
     "json", "jsonc", "yaml", "yml", "toml", "xml",
     "text", "txt", "output", "plain", "log", "csv",
@@ -1391,7 +1395,12 @@ def _readability_paragraphs(text: str, scanner) -> list[tuple[int, str, bool]]:
     return paragraphs
 
 
-def _clean_paragraph_for_readability(block_text: str) -> tuple[int, str, int]:
+_SENTENCE_SPLIT_RE = re.compile(r"[。！？；]+|[!?]+(?=\s|$)")
+_LEADING_CLOSE_PUNCT_RE = re.compile(r'^[”」』）》】"\'\s]+')
+_LIST_ITEM_PREFIX_RE = re.compile(r"^(\s*(?:>\s*)*)(?:([-*+])|(\d+[.)]))\s+")
+
+
+def _clean_paragraph_for_readability(block_text: str, *, mask_code_sentences: bool = False) -> tuple[int, str, int]:
     """Strip non-prose syntax from a paragraph, returning (visible_chars, paren_text, code_span_count)."""
     cleaned = block_text
     for match in reversed(image_spans(cleaned)):
@@ -1431,8 +1440,15 @@ def _clean_paragraph_for_readability(block_text: str) -> tuple[int, str, int]:
         visible_count += len(re.sub(r"\s+", "", prose_seg))
         paren_parts.append(prose_seg)
         code_inner = code_tokens[int(match.group(1))]
-        visible_count += len(re.sub(r"\s+", "", code_inner))
-        paren_parts.append(code_inner.translate(_CODE_PAREN_TRANS))
+        code_non_ws = len(re.sub(r"\s+", "", code_inner))
+        visible_count += code_non_ws
+        if mask_code_sentences:
+            # Cap each inline code span's sentence-length weight and strip punctuation so
+            # backtick file-path lists do not false-trigger RD305 while preserving newlines.
+            capped = "X" * min(code_non_ws, PROSE_SENTENCE_CODE_CAP)
+            paren_parts.append(capped + "\n" * code_inner.count("\n"))
+        else:
+            paren_parts.append(code_inner.translate(_CODE_PAREN_TRANS))
         surviving_code_spans += 1
         pos = match.end()
     tail_seg = _PROSE_EMPHASIS_RE.sub("", tokenized[pos:])
@@ -1537,18 +1553,88 @@ def _markdown_table_rows(text: str, scanner) -> list[tuple[int, str]]:
     return rows
 
 
+def _overlong_sentences(prose_text: str) -> list[tuple[int, int]]:
+    """Return (offset, non_ws_char_count) for single sentences meeting PROSE_SENTENCE_CHARS."""
+    hits: list[tuple[int, int]] = []
+    pos = 0
+    for match in _SENTENCE_SPLIT_RE.finditer(prose_text):
+        seg = _LEADING_CLOSE_PUNCT_RE.sub("", prose_text[pos:match.start()])
+        chars = len(re.sub(r"\s+", "", seg))
+        if chars >= PROSE_SENTENCE_CHARS:
+            hits.append((pos, chars))
+        pos = match.end()
+    tail = _LEADING_CLOSE_PUNCT_RE.sub("", prose_text[pos:])
+    tail_chars = len(re.sub(r"\s+", "", tail))
+    if tail_chars >= PROSE_SENTENCE_CHARS:
+        hits.append((pos, tail_chars))
+    return hits
+
+
+def _contiguous_list_walls(text: str, scanner) -> list[tuple[int, int, int]]:
+    """Collect (start_line, item_count, clean_visible_chars) for contiguous same-kind lists (including loose lists)."""
+    lines = text.splitlines()
+    frontmatter_end = _yaml_frontmatter_end(lines)
+    groups: list[tuple[int, int, int]] = []
+    start_line = 0
+    item_count = 0
+    item_lines: list[str] = []
+    active_key: tuple[tuple, str] | None = None
+
+    def flush():
+        nonlocal start_line, item_count, item_lines, active_key
+        if item_count and item_lines:
+            clean_chars, _, _ = _clean_paragraph_for_readability("\n".join(item_lines))
+            groups.append((start_line, item_count, clean_chars))
+        start_line = 0
+        item_count = 0
+        item_lines = []
+        active_key = None
+
+    for number, raw, kind, context in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind != "text":
+            flush()
+            continue
+        if not raw.strip():
+            # Allow blank lines inside loose lists without breaking the current list group.
+            continue
+        orig = lines[number - 1]
+        in_list = any(item[0] == "list" for item in context)
+        if not in_list:
+            flush()
+            continue
+        quote_ctx = tuple(item for item in context if item[0] == "quote")
+        m = _LIST_ITEM_PREFIX_RE.match(orig)
+        if m:
+            list_family = "ul" if m.group(2) is not None else "ol"
+            key = (quote_ctx, list_family)
+            if active_key is not None and key != active_key:
+                flush()
+            if active_key is None:
+                start_line = number
+                active_key = key
+            item_count += 1
+        elif active_key is None:
+            continue
+        item_lines.append(raw)
+    flush()
+    return groups
+
+
 def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
     """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), dense inline code (RD303),
-    and bloated Markdown table cells (RD304).
+    bloated Markdown table cells (RD304), overlong run-on sentences (RD305), and long list walls (RD306).
 
-    RD301-RD302 inspect ordinary prose paragraphs, list items, and blockquotes;
-    RD303 inspects ordinary prose paragraphs only; RD304 inspects GFM table cells
-    outside frontmatter, code blocks, and comments (stripping URLs and formatting markers).
+    RD301-RD302 and RD305 inspect ordinary prose paragraphs, list items, and blockquotes;
+    RD303 inspects ordinary prose paragraphs only; RD304 inspects GFM table cells;
+    RD306 inspects contiguous same-kind list groups (including loose lists) outside code blocks and comments.
     """
     text = normalized_source(text)
     findings: list[tuple[str, int, str, str]] = []
     for start_line, block_text, in_container in _readability_paragraphs(text, scanner):
         char_count, paren_text, code_span_count = _clean_paragraph_for_readability(block_text)
+        _, sent_text, _ = _clean_paragraph_for_readability(block_text, mask_code_sentences=True)
         if char_count >= PROSE_BRICK_CHARS:
             findings.append((
                 "WARN", start_line, "段落可读性",
@@ -1567,6 +1653,20 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
                 "INFO", start_line, "段落可读性",
                 f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"
                 "符号过密易增加扫读负担，可酌情改用参数对照表或短列表",
+            ))
+        for sent_offset, sent_chars in _overlong_sentences(sent_text):
+            line_no = start_line + sent_text[:sent_offset].count("\n")
+            findings.append((
+                "WARN", line_no, "段落可读性",
+                f"RD305 单句达 {sent_chars} 字（建议不超过 {PROSE_SENTENCE_CHARS - 1} 字）；"
+                "一逗到底的长难句会加重阅读负担，建议按因果或步骤拆成短句",
+            ))
+    for list_start, item_count, list_chars in _contiguous_list_walls(text, scanner):
+        if item_count >= PROSE_LIST_WALL_ITEMS and list_chars >= PROSE_LIST_WALL_CHARS:
+            findings.append((
+                "WARN", list_start, "段落可读性",
+                f"RD306 连续列表达 {item_count} 条、累计 {list_chars} 字（建议分组或控制在 {PROSE_LIST_WALL_CHARS - 1} 字内）；"
+                "长列表墙不利于定位重点，建议按主题拆成小节、表格或图示",
             ))
     for line_no, row_text in _markdown_table_rows(text, scanner):
         for col_idx, cell_text in enumerate(_table_cells(row_text), 1):
