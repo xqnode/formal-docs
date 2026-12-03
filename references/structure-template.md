@@ -130,9 +130,11 @@ database_url: str
 
 Python 函数用途说明（PY106）与内部业务分支注释（COM201）职责分开、互不替代；完整函数的 docstring 格式、识别范围与有理由例外统一见[函数用途 docstring](python-gates.md#函数用途-docstring)。
 
-COM201 是教学代码的最低机械门槛，不是注释质量评分：单个实现代码块达到 20 行有效代码且完全没有说明性注释时，检查器报 ERROR。必须补充帮助理解业务条件、数据来源、处理原因或异常清理的注释；不靠拆小围栏、改语言标签或增加无用注释绕过。小于阈值、已有少量注释和其他语言的示例，仍按上方教学注释要求人工审核。
+COM201 是教学代码的最低机械门槛，不是注释质量评分：单个实现代码块达到 20 行有效代码且完全没有说明性注释，或块内存在连续超过 24 行有效代码无说明性注释时，检查器报 ERROR。必须补充帮助理解业务条件、数据来源、处理原因或异常清理的注释；不靠拆小围栏、改语言标签、文件头路径标注或无用注释绕过。小于阈值和未覆盖语言的示例，仍按上方教学注释要求人工审核。
 
-识别范围（诊断命中项时读）：覆盖 Python（`python`、`py`、`python3`）、JavaScript/TypeScript（含 `js`、`ts`、`jsx`、`tsx`）、Vue、HTML、CSS 和 SCSS 围栏；有效行为去除空行和注释后的代码行，Python 另排除导入和模块、类、函数 docstring。纯导入、字面量配置、声明式字段和 `text` 输出不检查；字符串中的注释符、工具指令、空注释、函数用途 docstring 或 JSDoc 不算说明性注释。
+COM202 负责 Python 结构化类的逐字段中文说明闸门：在 `python` / `py` / `python3` 围栏中定义的 `TypedDict`、`@dataclass`、`BaseModel` 及 ORM `Base` 子类，每个声明字段（跳过 `model_config`、`Config`、`ClassVar` 及双下划线元属性）必须在同行或紧邻上一行写中文 `#` 注释，或通过 `Field(..., description="...")` / `mapped_column(..., comment="...")` 说明用途与来源，缺任一字段报 ERROR。确属极简反例或历史片段时，可在紧邻围栏上方加 `<!-- formal-docs: code-comment-ignore rules="COM202" reason="..." -->` 降级为 INFO（不跨块生效）。
+
+识别范围（诊断命中项时读）：COM201 覆盖 Python（`python`、`py`、`python3`）、JavaScript/TypeScript（含 `js`、`ts`、`jsx`、`tsx`）、Vue、HTML、CSS 和 SCSS 围栏；有效行为去除空行和注释后的代码行，Python 另排除导入和模块、类、函数 docstring。纯导入、字面量配置、声明式字段和 `text` 输出不触发 COM201（但 `TypedDict`/`@dataclass`/`BaseModel`/`Base` 字段仍受 COM202 约束）；字符串中的注释符、工具指令、空注释、纯文件路径/行号头注释（如 `# backend/app/foo.py（第 1–50 行）`）、省略占位注释（如 `# ... 中间省略 ...`）、裸增量标签（如 `# 「新增」`）、函数用途 docstring 或 JSDoc 不算说明性注释。
 
 ## 面向有工程经验读者的框架精讲
 

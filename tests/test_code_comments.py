@@ -11,14 +11,14 @@ from scripts.check_notes import check_file, load_rules
 
 
 class CodeCommentGateTests(unittest.TestCase):
-    def findings(self, code, language="python", prefix="", container=""):
+    def findings(self, code, language="python", prefix="", container="", kinds=("COM201",)):
         text = prefix + f"```{language}\n{code}\n```\n"
         if container:
             text = "\n".join(container + line for line in text.splitlines())
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "note.md"
             path.write_text(text, encoding="utf-8")
-            return [f for f in check_file(path, {}, None, load_rules()) if f.kind == "COM201"]
+            return [f for f in check_file(path, {}, None, load_rules()) if f.kind in kinds]
 
     @staticmethod
     def python_lines(count=20):
@@ -48,9 +48,52 @@ class CodeCommentGateTests(unittest.TestCase):
             self.assertEqual(self.findings(code), [])
 
     def test_directives_and_empty_comment_markers_are_not_explanations(self):
-        for comment in ("#", "# noqa", "# type: ignore", "# TODO", "# coding: utf-8"):
+        for comment in (
+            "#",
+            "# noqa",
+            "# type: ignore",
+            "# TODO",
+            "# coding: utf-8",
+            "# backend/app/agent/inquiries.py（第 22–92 行，完整查询函数见第 4 节速览）",
+            "# src/api/orders.ts",
+            "# ... 中间为上一节已有的 image_part() ...",
+            "# 「新增」",
+        ):
             with self.subTest(comment=comment):
                 self.assertEqual(len(self.findings(comment + "\n" + self.python_lines())), 1)
+
+    def test_long_uncommented_span_fails_even_with_trailing_comment(self):
+        # 25 consecutive uncommented lines followed by a single trailing comment must fail.
+        code = (
+            "# backend/app/agent/inquiries.py（本节新增）\n"
+            + self.python_lines(25)
+            + "\n# 仅在末尾写一条注释不能覆盖前面 25 行裸逻辑。\nprint('done')"
+        )
+        findings = self.findings(code)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].level, "ERROR")
+        self.assertIn("连续 25 行", findings[0].detail)
+        # Breaking the long stretch with a mid-section explanation satisfies COM201.
+        fixed = (
+            "# backend/app/agent/inquiries.py（本节新增）\n"
+            + self.python_lines(12)
+            + "\n# 校验草稿归属并依赖部分唯一索引原子占位。\n"
+            + self.python_lines(13)
+            + "\n# 异常时统一回滚占位行。\nprint('done')"
+        )
+        self.assertEqual(self.findings(fixed), [])
+
+    def test_web_file_header_and_long_uncommented_span_fail(self):
+        js_bad = "// frontend/src/views/OrderList.vue\n" + "\n".join("process(item);" for _ in range(25)) + "\n// 末尾收尾清理。\ncleanup();"
+        self.assertEqual(len(self.findings(js_bad, "ts")), 1)
+        js_ok = (
+            "// frontend/src/views/OrderList.vue\n"
+            + "\n".join("process(item);" for _ in range(12))
+            + "\n// 仅在提交成功后重置表单缓存。\n"
+            + "\n".join("process(item);" for _ in range(13))
+            + "\n// 末尾收尾清理。\ncleanup();"
+        )
+        self.assertEqual(self.findings(js_ok, "ts"), [])
 
     def test_hash_inside_python_string_does_not_count(self):
         code = "\n".join(f'print("# explanation {i}")' for i in range(20))
@@ -161,6 +204,55 @@ class CodeCommentGateTests(unittest.TestCase):
             result = subprocess.run([sys.executable, str(SKILL_ROOT / "scripts/check_notes.py"), str(path)], capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"COM201", result.stdout)
+
+    def test_com202_requires_chinese_field_explanations_on_schema_classes(self):
+        bare_state = (
+            "from dataclasses import dataclass\n"
+            "from typing import Required, TypedDict\n"
+            "class InquiryState(TypedDict, total=False):\n"
+            "    inquiry_id: Required[str]\n"
+            "    shortages: list[dict]  # english only\n"
+            "@dataclass\n"
+            "class InquiryContext:\n"
+            "    tools: dict\n"
+        )
+        hits = self.findings(bare_state, kinds=("COM202",))
+        self.assertEqual(len(hits), 3)
+        self.assertTrue(all(h.level == "ERROR" for h in hits))
+
+        documented = (
+            "from dataclasses import dataclass\n"
+            "from typing import ClassVar, Required, TypedDict\n"
+            "from pydantic import BaseModel, ConfigDict, Field\n"
+            "class InquiryState(TypedDict, total=False):\n"
+            "    inquiry_id: Required[str]  # 对外询价编号\n"
+            "    # 节点写入的采购缺口明细\n"
+            "    shortages: list[dict]\n"
+            "@dataclass\n"
+            "class InquiryContext:\n"
+            "    # 绑定当前用户与会话的只读工具字典\n"
+            "    tools: dict\n"
+            "class StartReq(BaseModel):\n"
+            "    model_config = ConfigDict(extra='forbid')\n"
+            "    version: ClassVar[int] = 1\n"
+            "    sales_order_id: int = Field(description='关联销售草稿主键')\n"
+            "class Inquiry(Base):\n"
+            "    __tablename__ = 'inquiries'\n"
+            "    status: Mapped[str] = mapped_column(String(32), comment='当前询价状态')\n"
+        )
+        self.assertEqual(self.findings(documented, kinds=("COM202",)), [])
+
+    def test_com202_supports_single_block_exemption_without_leak(self):
+        marker = '<!-- formal-docs: code-comment-ignore rules="COM202" reason="最小演示草图" -->\n'
+        code = "class State(TypedDict):\n    inquiry_id: str\n"
+        hits = self.findings(code, prefix=marker, kinds=("COM202",))
+        self.assertEqual([(h.level, h.kind) for h in hits], [("INFO", "COM202")])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "note.md"
+            block = f"```python\n{code}```\n"
+            path.write_text(marker + block + "\n" + block, encoding="utf-8")
+            all_hits = [f for f in check_file(path, {}, None, load_rules()) if f.kind == "COM202"]
+            self.assertEqual([h.level for h in all_hits], ["INFO", "ERROR"])
 
 
 if __name__ == "__main__":

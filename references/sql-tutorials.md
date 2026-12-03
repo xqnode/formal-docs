@@ -38,17 +38,17 @@ CREATE TABLE activity (
 
 ## 默认机械闸门
 
-`check_notes.py` 默认调用sql_gates.py，不需要额外启用配置。扫描Markdown的sql/mysql围栏，默认按本规范的MySQL语法处理；不连接数据库，也不自动扫描裸.sql文件。交付前解决有效ERROR，不用scan-only退出码声称完整交付通过。
+`check_notes.py` 默认调用sql_gates.py，不需要额外启用配置。扫描Markdown的sql/mysql围栏（默认按MySQL检查）以及postgresql/postgres/pgsql围栏或标注 `sql-dialect="postgresql"` 的sql围栏（按PostgreSQL检查表与列注释）；不连接数据库，也不自动扫描裸.sql文件。交付前解决有效ERROR，不用scan-only退出码声称完整交付通过。
 
 | 编号 | 级别 | 覆盖 |
 | --- | --- | --- |
-| SQL201 | ERROR | CREATE TABLE缺少表级中文COMMENT，或显式修改表COMMENT为非中文／空值 |
-| SQL202 | ERROR | 显式建表列、常见ALTER ADD/MODIFY/CHANGE列缺少中文COMMENT；不把约束和索引当字段 |
-| SQL203 | ERROR | 新建库／表未显式声明utf8mb4和utf8mb4_unicode_ci，或显式字符设置与之不同 |
+| SQL201 | ERROR | MySQL `CREATE TABLE`/表级`COMMENT`或PostgreSQL `CREATE TABLE`+`COMMENT ON TABLE`缺少中文注释，或显式修改表注释为非中文／空值 |
+| SQL202 | ERROR | MySQL显式建表列/常见ALTER列或PostgreSQL `CREATE TABLE`/`ALTER TABLE ... ADD [COLUMN]`缺少中文`COMMENT`（PostgreSQL通过`COMMENT ON COLUMN`核对）；不把约束和索引当字段 |
+| SQL203 | ERROR | 仅MySQL生效：新建库／表未显式声明utf8mb4和utf8mb4_unicode_ci，或显式字符设置与之不同 |
 | SQL204 | WARN | CREATE TABLE LIKE/AS SELECT等间接表结构、缺失或未闭合的表结构；须人工核对最终元数据，不因未发现ERROR就放行 |
 
-检查会区分字符串、反引号标识符、源码注释和嵌套括号，避免把默认字符串或索引注释当作字段／表COMMENT。它不执行SQL、不判断完整语法，不解析存储过程、执行注释、动态SQL或跨语句补注释的数据流；复杂生成列、分区表、间接建表、已有库默认值和中文注释是否准确仍须人工核对。未命中不能证明真实数据库结构符合规范。
+检查会区分字符串、反引号／双引号标识符、源码注释和嵌套括号，避免把默认字符串或索引注释当作字段／表COMMENT。它不执行SQL、不判断完整语法，不解析存储过程、执行注释、动态SQL或跨围栏补注释的数据流；复杂生成列、分区表、间接建表、已有库默认值和中文注释是否准确仍须人工核对。未命中不能证明真实数据库结构符合规范。
 
-PostgreSQL/sqlite等专用语言围栏不套MySQL检查；通用sql围栏用于其他已定方言时，可在紧邻的一块前标注 `<!-- formal-docs: sql-dialect="postgresql" reason="PG语法示例" -->`。这只选择方言，不免除中文注释的人工检查；mysql围栏始终按MySQL检查。原因须非空且说明所用方言，不设字数门槛，不跨其他围栏或正文生效。
+sqlite/sqlserver/oracle等专用语言围栏不套上述检查；postgresql/postgres/pgsql围栏自动执行PostgreSQL `SQL201`/`SQL202`/`SQL204` 检查（不套MySQL `SQL203`）。通用sql围栏用于其他已定方言时，可在紧邻的一块前标注 `<!-- formal-docs: sql-dialect="postgresql" reason="PG语法示例" -->`（或 `sqlite` 等）；mysql围栏始终按MySQL检查，postgresql等围栏始终按PostgreSQL检查。原因须非空且说明所用方言，不设字数门槛，不跨其他围栏或正文生效。
 
 明确反例或局部受限片段，可用 `<!-- formal-docs: sql-gate-ignore rules="SQL201,SQL202,SQL203" reason="旧建表语句对照" -->`。只作用于紧接的一块、列出的规则，并输出INFO；原因须非空且具体，不设字数门槛，理由是否成立仍须人工核对，不允许全局关闭或批量豁免主线。

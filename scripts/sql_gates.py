@@ -1,4 +1,4 @@
-"""Static checks for explicit MySQL DDL; never connect to a database."""
+"""Static checks for explicit MySQL and PostgreSQL DDL; never connect to a database."""
 
 import re
 from dataclasses import dataclass
@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 RULES = {'SQL201', 'SQL202', 'SQL203', 'SQL204'}
 CONSTRAINTS = {'PRIMARY', 'KEY', 'INDEX', 'UNIQUE', 'CONSTRAINT', 'FOREIGN', 'CHECK', 'FULLTEXT', 'SPATIAL'}
+PG_CONSTRAINTS = {'PRIMARY', 'UNIQUE', 'CONSTRAINT', 'FOREIGN', 'CHECK', 'EXCLUDE'}
+PG_FENCES = {'postgresql', 'postgres', 'pgsql'}
 CHINESE = re.compile(r'[\u3400-\u9fff\U00020000-\U0002fa1f]')
 IGNORE = re.compile(r'^\s*<!-- formal-docs: sql-gate-ignore rules="([A-Z0-9, ]+)" reason="([^"\n]+)" -->\s*$')
 DIALECT = re.compile(r'^\s*<!-- formal-docs: sql-dialect="(mysql|postgresql|sqlite|sqlserver|oracle)" reason="([^"\n]+)" -->\s*$')
@@ -18,14 +20,17 @@ class Token:
     offset: int
 
 
-def tokens(code):
+def tokens(code, dialect='mysql'):
     """Keep quoted values atomic, including commas, semicolons and comment-like text."""
     result, index = [], 0
+    is_pg = dialect == 'postgresql'
     while index < len(code):
         start = index
         if code[index].isspace():
             index += 1
-        elif code[index] == '#' or (code.startswith('--', index) and (index + 2 == len(code) or code[index + 2].isspace())):
+        elif (not is_pg and code[index] == '#') or (
+            code.startswith('--', index) and (is_pg or index + 2 == len(code) or code[index + 2].isspace())
+        ):
             end = code.find('\n', index)
             index = len(code) if end < 0 else end
         elif code.startswith('/*', index):
@@ -36,7 +41,7 @@ def tokens(code):
             index += 1
             closed = False
             while index < len(code):
-                if code[index] == '\\' and index + 1 < len(code):
+                if not is_pg and code[index] == '\\' and index + 1 < len(code):
                     value.append(code[index + 1])
                     index += 2
                 elif code[index] == quote:
@@ -50,7 +55,8 @@ def tokens(code):
                 else:
                     value.append(code[index])
                     index += 1
-            result.append(Token(('identifier' if quote == '`' else 'string') if closed else 'unfinished', ''.join(value), start))
+            is_ident = quote == '`' or (is_pg and quote == '"')
+            result.append(Token(('identifier' if is_ident else 'string') if closed else 'unfinished', ''.join(value), start))
         else:
             word = re.match(r'[\w$]+', code[index:])
             if word:
@@ -123,13 +129,153 @@ def sql_blocks(lines, scanner):
             else:
                 ignores, dialect = {}, 'mysql'
         elif kind == 'open':
-            if info in {'sql', 'mysql'} and (info == 'mysql' or dialect == 'mysql'):
-                active = {'line': number, 'body': [], 'ignores': ignores}
+            target_dialect = None
+            if info == 'mysql':
+                target_dialect = 'mysql'
+            elif info in PG_FENCES:
+                target_dialect = 'postgresql'
+            elif info == 'sql' and dialect in {'mysql', 'postgresql'}:
+                target_dialect = dialect
+            if target_dialect is not None:
+                active = {'line': number, 'body': [], 'ignores': ignores, 'dialect': target_dialect}
             ignores, dialect = {}, 'mysql'
         elif kind == 'body' and active is not None:
             active['body'].append(line)
         elif kind not in {'close', 'unclosed'} and line.strip():
             ignores, dialect = {}, 'mysql'
+
+
+def _pg_ident_parts(statement, start):
+    """Parse dotted identifier sequence (e.g. schema.table or schema.table.col)."""
+    parts, index = [], start
+    while index < len(statement) and statement[index].kind in {'word', 'identifier'}:
+        parts.append(statement[index].value.lower())
+        index += 1
+        if index < len(statement) and statement[index].kind == 'symbol' and statement[index].value == '.':
+            index += 1
+        else:
+            break
+    return parts, index
+
+
+def _pg_norm_table(parts):
+    if len(parts) == 1:
+        return ('public', parts[0])
+    if len(parts) >= 2:
+        return (parts[-2], parts[-1])
+    return None
+
+
+def _check_postgresql_block(code, emit):
+    statements = split_top(tokens(code, dialect='postgresql'), ';')
+    table_comments = {}
+    column_comments = {}
+    checked_tables = set()
+    checked_columns = set()
+
+    for statement in statements:
+        if len(statement) < 6 or not (is_word(statement[0], 'COMMENT') and is_word(statement[1], 'ON')):
+            continue
+        if is_word(statement[2], 'TABLE'):
+            parts, idx = _pg_ident_parts(statement, 3)
+            key = _pg_norm_table(parts)
+            if key and idx + 1 < len(statement) and is_word(statement[idx], 'IS'):
+                val = statement[idx + 1]
+                valid = val.kind == 'string' and bool(CHINESE.search(val.value))
+                table_comments[key] = (valid, val)
+        elif is_word(statement[2], 'COLUMN'):
+            parts, idx = _pg_ident_parts(statement, 3)
+            if len(parts) >= 2 and idx + 1 < len(statement) and is_word(statement[idx], 'IS'):
+                table_key = _pg_norm_table(parts[:-1])
+                col_key = (*table_key, parts[-1])
+                val = statement[idx + 1]
+                valid = val.kind == 'string' and bool(CHINESE.search(val.value))
+                column_comments[col_key] = (valid, val)
+
+    for statement in statements:
+        if not statement or not (is_word(statement[0], 'CREATE') or is_word(statement[0], 'ALTER')):
+            continue
+        create, index = is_word(statement[0], 'CREATE'), 1
+        if create:
+            while index < len(statement) and any(is_word(statement[index], w) for w in ['TEMPORARY', 'TEMP', 'UNLOGGED']):
+                index += 1
+        if index >= len(statement) or not is_word(statement[index], 'TABLE'):
+            continue
+        index += 1
+        if create:
+            while index < len(statement) and any(is_word(statement[index], w) for w in ['IF', 'NOT', 'EXISTS']):
+                index += 1
+        else:
+            while index < len(statement) and any(is_word(statement[index], w) for w in ['IF', 'EXISTS', 'ONLY']):
+                index += 1
+        parts, index = _pg_ident_parts(statement, index)
+        table_key = _pg_norm_table(parts)
+        if not table_key:
+            continue
+        rest = statement[index:]
+        if not rest:
+            emit('SQL204', statement[0], 'DDL缺少可核对的显式表结构，需人工核对完整语句', 'WARN')
+            continue
+        if create:
+            if rest[0].value != '(' or rest[0].kind != 'symbol':
+                emit('SQL204', statement[0], 'CREATE TABLE AS SELECT 等间接结构需人工核对最终表/字段中文注释，不能仅据静态检查宣称符合规范', 'WARN')
+                continue
+            depth, close = 0, None
+            for position, token in enumerate(rest):
+                if token.kind == 'symbol':
+                    depth += (token.value == '(') - (token.value == ')')
+                if depth == 0:
+                    close = position
+                    break
+            if close is None:
+                emit('SQL204', rest[0], '表结构括号未闭合，需核对完整DDL', 'WARN')
+                continue
+            checked_tables.add(table_key)
+            tc = table_comments.get(table_key)
+            if not tc or not tc[0]:
+                emit('SQL201', statement[0], 'PostgreSQL 建表必须配套 COMMENT ON TABLE 保存有业务含义的中文注释；SQL 行注释不能替代表注释')
+            for part in split_top(rest[1:close]):
+                if not part:
+                    continue
+                if part[0].kind == 'word' and part[0].value.upper() == 'LIKE':
+                    emit('SQL204', part[0], 'CREATE TABLE (LIKE ...) 间接结构需人工核对最终表/字段中文注释', 'WARN')
+                    continue
+                if part[0].kind == 'word' and part[0].value.upper() in PG_CONSTRAINTS:
+                    continue
+                if part[0].kind not in {'word', 'identifier'}:
+                    continue
+                col_key = (*table_key, part[0].value.lower())
+                checked_columns.add(col_key)
+                cc = column_comments.get(col_key)
+                if not cc or not cc[0]:
+                    emit('SQL202', part[0], 'PostgreSQL 字段必须配套 COMMENT ON COLUMN 保存中文说明，包括主键、数字、时间及生成列；SQL 行注释或默认值不算字段注释')
+        else:
+            for part in split_top(rest):
+                if not part or not is_word(part[0], 'ADD'):
+                    continue
+                spec = part[1:]
+                if not spec:
+                    continue
+                if spec[0].kind == 'word' and spec[0].value.upper() in PG_CONSTRAINTS:
+                    continue
+                if is_word(spec[0], 'COLUMN'):
+                    spec = spec[1:]
+                while spec and any(is_word(spec[0], w) for w in ['IF', 'NOT', 'EXISTS']):
+                    spec = spec[1:]
+                if not spec or spec[0].kind not in {'word', 'identifier'}:
+                    continue
+                col_key = (*table_key, spec[0].value.lower())
+                checked_columns.add(col_key)
+                cc = column_comments.get(col_key)
+                if not cc or not cc[0]:
+                    emit('SQL202', part[0], 'PostgreSQL 新增字段必须配套 COMMENT ON COLUMN 保存中文说明；SQL 行注释或默认值不算字段注释')
+
+    for key, (valid, token) in table_comments.items():
+        if key not in checked_tables and not valid:
+            emit('SQL201', token, 'PostgreSQL 表注释必须通过 COMMENT ON TABLE 保存有业务含义的中文说明')
+    for key, (valid, token) in column_comments.items():
+        if key not in checked_columns and not valid:
+            emit('SQL202', token, 'PostgreSQL 字段注释必须通过 COMMENT ON COLUMN 保存有业务含义的中文说明')
 
 
 def check_sql_practices(lines, scanner):
@@ -141,6 +287,10 @@ def check_sql_practices(lines, scanner):
             reason = block['ignores'].get(rule)
             findings.append(('INFO' if reason else level, block['line'] + code[:token.offset].count('\n') + 1,
                              rule, f'单块例外：{reason}' if reason else detail))
+
+        if block.get('dialect') == 'postgresql':
+            _check_postgresql_block(code, emit)
+            continue
 
         def comment(items, table=False):
             values = option_values(items, 'comment')

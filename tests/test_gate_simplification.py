@@ -26,10 +26,15 @@ class SimplificationTests(unittest.TestCase):
             self.assertTrue(any(h[0] == 'INFO' and h[2] == rule for h in hits), family)
 
     def test_short_dialect_reason_is_valid_and_single_block_only(self):
-        marker = '<!-- formal-docs: sql-dialect="postgresql" reason="PG语法示例" -->\n'
+        sqlite_marker = '<!-- formal-docs: sql-dialect="sqlite" reason="SQLite语法示例" -->\n'
         block = '```sql\nCREATE TABLE a(id INT);\n```\n'
-        self.assertEqual(check_sql_practices((marker + block).splitlines(), markdown_lines), [])
-        self.assertTrue(any(h[0] == 'ERROR' for h in check_sql_practices((marker + block + block).splitlines(), markdown_lines)))
+        self.assertEqual(check_sql_practices((sqlite_marker + block).splitlines(), markdown_lines), [])
+        self.assertTrue(any(h[0] == 'ERROR' for h in check_sql_practices((sqlite_marker + block + block).splitlines(), markdown_lines)))
+        pg_marker = '<!-- formal-docs: sql-dialect="postgresql" reason="PG语法示例" -->\n'
+        pg_hits = [h[2] for h in check_sql_practices((pg_marker + block).splitlines(), markdown_lines) if h[0] == 'ERROR']
+        self.assertCountEqual(pg_hits, ['SQL201', 'SQL202'])
+        next_hits = [h[2] for h in check_sql_practices((pg_marker + block + block).splitlines(), markdown_lines) if h[0] == 'ERROR']
+        self.assertIn('SQL203', next_hits)
 
     def test_empty_and_whitespace_reasons_still_do_not_exempt(self):
         for reason in ['', '   ']:
