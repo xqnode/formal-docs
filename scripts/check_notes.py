@@ -28,6 +28,7 @@ if __package__:
     from . import check_minimal as minimal_gate
     from .code_comments import check_code_comments
     from .code_complexity import check_code_complexity
+    from .diagram_variety import check_diagram_variety
     from .doc_complexity import analyze_doc_complexity, check_doc_complexity, format_doc_profile
     from .function_docstrings import check_function_docstrings
     from .evidence_framing import check_evidence_framing
@@ -55,6 +56,7 @@ else:
     import check_minimal as minimal_gate
     from code_comments import check_code_comments
     from code_complexity import check_code_complexity
+    from diagram_variety import check_diagram_variety
     from doc_complexity import analyze_doc_complexity, check_doc_complexity, format_doc_profile
     from function_docstrings import check_function_docstrings
     from evidence_framing import check_evidence_framing
@@ -977,6 +979,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=config_dir))
     findings.extend(Finding(*item) for item in check_prose_readability(text, markdown_lines))
+    findings.extend(Finding(*item) for item in check_diagram_variety(path, text, markdown_lines))
     doc_metrics, doc_findings = analyze_doc_complexity(text, markdown_lines, cfg)
     findings.extend(Finding(*item) for item in doc_findings)
     if profile_out is not None:
