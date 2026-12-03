@@ -628,6 +628,7 @@ class CheckNotesTests(unittest.TestCase):
             "这套闭环方案配合兜底处理，完成服务解耦并打通数据查询，统一在入口收口。\n"
             "全链路耗时可控，内存水位稳定，大幅提升响应速度，让结果一目了然。\n"
             "缓存落盘后通过原子替换更新目标文件，原图字段直接透传，不改原有图拓扑。\n"
+            "评测明细落库后跑通整链，并通过原子发布完成规则的原子切换。\n"
         )
         findings = check_file(note, {}, None, self.rules)
         self.assertFalse(any(f.level == "ERROR" for f in findings), [(f.level, f.kind, f.detail) for f in findings])
@@ -636,8 +637,8 @@ class CheckNotesTests(unittest.TestCase):
         joined = "\n".join(f.detail for f in warns)
         for token in (
             "旁路", "零侵入", "分桶", "口径", "契约", "闭环", "兜底", "解耦",
-            "打通", "收口", "全链路", "水位", "大幅提升", "一目了然",
-            "落盘", "原子替换", "透传", "图拓扑",
+            "打通", "收口", "全链路", "整链", "水位", "大幅提升", "一目了然",
+            "落盘", "落库", "原子替换", "原子发布", "原子切换", "透传", "图拓扑",
         ):
             self.assertIn(f"“{token}”", joined)
 

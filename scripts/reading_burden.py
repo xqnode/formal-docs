@@ -1323,8 +1323,12 @@ def _split_tables_in_pending(pending: list[tuple[int, str]]) -> list[tuple[int, 
     return segments
 
 
-def _ordinary_prose_paragraphs(text: str, scanner) -> list[tuple[int, str]]:
-    """Collect ordinary prose paragraphs from normalized source, skipping non-prose blocks."""
+def _readability_paragraphs(text: str, scanner) -> list[tuple[int, str, bool]]:
+    """Collect prose paragraphs from ordinary text, list items, and blockquotes.
+
+    Returns (start_line, block_text, in_container), where in_container is True for
+    list/blockquote paragraphs and False for top-level ordinary prose.
+    """
     lines = text.splitlines()
     frontmatter_end = 0
     if lines and lines[0].strip() == "---":
@@ -1333,53 +1337,55 @@ def _ordinary_prose_paragraphs(text: str, scanner) -> list[tuple[int, str]]:
                 frontmatter_end = idx
                 break
 
-    paragraphs: list[tuple[int, str]] = []
+    paragraphs: list[tuple[int, str, bool]] = []
     pending: list[tuple[int, str]] = []
-    in_container_para = False
+    pending_context: tuple | None = None
 
     def flush():
+        nonlocal pending_context
         if not pending:
+            pending_context = None
             return
-        paragraphs.extend(_split_tables_in_pending(pending))
+        is_container = bool(pending_context)
+        for start_line, block_text in _split_tables_in_pending(pending):
+            paragraphs.append((start_line, block_text, is_container))
         pending.clear()
+        pending_context = None
 
     for number, raw, kind, context in scanner(lines, normalized=True):
         if number <= frontmatter_end:
             continue
         if kind in {"open", "body", "close", "unclosed", "code", "comment"}:
             flush()
-            in_container_para = False
             continue
         if not raw.strip():
             flush()
-            in_container_para = False
-            continue
-        if context:
-            flush()
-            in_container_para = True
             continue
         if HEADING.match(raw) or LINK_REF_DEF_LINE.fullmatch(raw):
             flush()
-            in_container_para = False
             continue
         if SETEXT_UNDERLINE_LINE.fullmatch(raw):
-            if pending and not in_container_para:
+            if pending and context == pending_context:
                 pending.clear()
+                pending_context = None
             else:
                 flush()
-            in_container_para = False
             continue
         if THEMATIC_BREAK_LINE.fullmatch(raw):
             flush()
-            in_container_para = False
             continue
         if image_spans(raw) and not without_images(raw).strip():
             flush()
-            in_container_para = False
             continue
-        if in_container_para:
-            # GFM lazy continuation of a preceding quote/list paragraph stays in that container.
-            continue
+        if pending:
+            # Keep GFM lazy continuation lines (context == ()) attached to an open list/quote paragraph.
+            if context and context != pending_context:
+                flush()
+                pending_context = context
+            elif not context and pending_context == ():
+                pass
+        else:
+            pending_context = context
         pending.append((number, raw))
     flush()
     return paragraphs
@@ -1535,12 +1541,13 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
     """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), dense inline code (RD303),
     and bloated Markdown table cells (RD304).
 
-    RD301-RD303 inspect ordinary prose paragraphs only; RD304 inspects GFM table cells
+    RD301-RD302 inspect ordinary prose paragraphs, list items, and blockquotes;
+    RD303 inspects ordinary prose paragraphs only; RD304 inspects GFM table cells
     outside frontmatter, code blocks, and comments (stripping URLs and formatting markers).
     """
     text = normalized_source(text)
     findings: list[tuple[str, int, str, str]] = []
-    for start_line, block_text in _ordinary_prose_paragraphs(text, scanner):
+    for start_line, block_text, in_container in _readability_paragraphs(text, scanner):
         char_count, paren_text, code_span_count = _clean_paragraph_for_readability(block_text)
         if char_count >= PROSE_BRICK_CHARS:
             findings.append((
@@ -1555,7 +1562,7 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
                 f"RD302 括号附注达 {paren_chars} 字（建议不超过 {PROSE_PAREN_CHARS - 1} 字）；"
                 "过长的括号插注会打断主干阅读，建议拆成独立短句或挪到段末",
             ))
-        if code_span_count >= PROSE_INLINE_CODE_SPANS:
+        if not in_container and code_span_count >= PROSE_INLINE_CODE_SPANS:
             findings.append((
                 "INFO", start_line, "段落可读性",
                 f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"

@@ -786,7 +786,7 @@ class ProseReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(check_prose_readability(normal, markdown_lines), [])
 
-        # Non-prose containers (fences, tables, images, comments, quotes, lists, headings, Setext) do NOT trigger RD301.
+        # Non-prose containers (fences, tables, standalone images, comments, headings, Setext) do NOT trigger RD301.
         long_text = "这是一段超过四百字的内容用于验证非自然段容器不会被误报。" * 20
         non_prose = (
             f"## {long_text}\n\n"
@@ -797,13 +797,23 @@ class ProseReadabilityTests(unittest.TestCase):
             f"说明如下：\n| 列 |\n| --- |\n| {long_text} |\n\n"
             f"![{long_text}](img.png)\n\n"
             f"<!-- {long_text} -->\n\n"
-            f"> {long_text}\n\n"
-            f"- ![图](icon.png) {long_text}\n\n"
-            f"- 列表首行\n{long_text}\n"
+            f"> ![{long_text}](img.png)\n"
         )
         non_prose_findings = check_prose_readability(non_prose, markdown_lines)
         self.assertFalse(any("RD301" in msg for _, _, _, msg in non_prose_findings), non_prose_findings)
         self.assertEqual(sum("RD304" in msg for _, _, _, msg in non_prose_findings), 3)
+
+        # Brick blockquotes and list items (including lazy continuations) DO trigger RD301.
+        container_bricks = (
+            f"> {long_text}\n\n"
+            f"- ![图](icon.png) {long_text}\n\n"
+            f"- 列表首行\n{long_text}\n"
+        )
+        container_findings = check_prose_readability(container_bricks, markdown_lines)
+        self.assertEqual(
+            [(lvl, ln) for lvl, ln, _, msg in container_findings if "RD301" in msg],
+            [("WARN", 1), ("WARN", 3), ("WARN", 5)],
+        )
 
         # Thematic break (***) splits adjacent 210-char paragraphs; mismatched table divider does not hide 400-char prose.
         half = "这是两百一十字的普通解释段落用于验证分隔线会独立拆分段落避免合并。" * 7
@@ -872,10 +882,21 @@ class ProseReadabilityTests(unittest.TestCase):
             "参考地址（https://docs.example.com/" + "path/" * 25 + "）与 <https://docs.example.com/" + "path/" * 25 + ">。\n\n"
             "调用 `confirm_actions(" + ", ".join(f"param_{i}=True" for i in range(12)) + ")` 即可。\n\n"
             f"<!-- 注释里的长括号（{long_inner}）不报警 -->\n\n"
-            f"| 说明 |\n| --- |\n| 表格内（{long_inner}）不报警 |\n\n"
-            f"- 列表内（{long_inner}）不报警\n"
+            f"| 说明 |\n| --- |\n| 表格内（{long_inner}）不报警 |\n"
         )
         self.assertEqual(check_prose_readability(safe_doc, markdown_lines), [])
+
+        # Overlong parentheticals inside list items and blockquotes DO trigger RD302.
+        container_parens = (
+            f"## 容器括号\n\n"
+            f"- 列表项说明（{long_inner}）结束。\n\n"
+            f"> 引用提示（{long_inner}）结束。\n"
+        )
+        cp_findings = check_prose_readability(container_parens, markdown_lines)
+        self.assertEqual(
+            [(lvl, ln) for lvl, ln, _, msg in cp_findings if "RD302" in msg],
+            [("WARN", 3), ("WARN", 5)],
+        )
 
     def test_rd303_flags_dense_inline_code_as_info_and_spares_normal_tutorials(self):
         normal_13 = "## 核对\n\n" + "，".join(f"`field_{i}`" for i in range(13)) + " 依次对应返回字段。\n"
