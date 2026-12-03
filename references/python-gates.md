@@ -31,6 +31,10 @@
 | ERR202 | 已采用统一响应或 BusinessError 的项目，非 API 业务层直接抛 HTTPException、API 层直接抛 BusinessError，或业务函数直接返回统一模型的错误响应 | 作者确定的分层约定；API 层直接判断的失败用 `raise HTTPException(status_code=..., detail=...)`，Service 等非 API 业务层用 `raise BusinessError(...)`；全局处理器生成统一错误响应。只返回 `Response(code=404, ...)` 不会自动设置 HTTP404 |
 | CON201（WARN） | 已识别的同一 SQLAlchemy Session 内，查询调用在可见写操作之前出现 | 人工复核候选；核对并发窗口、数据约束、冲突反馈及教学限制，不自动判错。事务、锁、版本号或文字说明不会自动消除提示 |
 | SEC201（WARN） | 已识别的 SQLAlchemy `text()` 收到无法静态确认的 SQL 字符串 | 人工核对绑定参数、输入来源和动态标识符限制；提示不等于已经证实 SQL 注入，常量 SQL 的绑定参数写法不提示 |
+| CX101（WARN/ERROR） | Python 函数自身圈复杂度达到 12（WARN）或 18（ERROR） | 只计本函数自身函数体内的控制分支（不含装饰器、默认参数与嵌套函数/类）；命中时先判断是否存在独立子职责，**禁止为消告警硬拆无独立职责的单次辅助函数** |
+| CX102（WARN/ERROR） | Python 函数自身有效代码行达到 50（WARN）或 80（ERROR） | 扣除空行、纯 `#` 注释、函数首句 docstring 与嵌套定义（多行字符串内的 `#` 与 docstring 同行后续语句仍计入）；不可拆主流程须配分阶段注释并按需辅以前置原理图 |
+| CX103（WARN/ERROR） | Python 函数自身控制流嵌套深度达到 4（WARN）或 5（ERROR） | 仅计 `if`/`for`/`async for`/`while`/`try`/`match`；链式 `elif` 与平铺 `with` 不叠加深度，`else:` 下缩进嵌套的 `if` 正常加层 |
+| CX104（仅源码 CLI，WARN/ERROR） | 独立运行 `scripts/code_complexity.py <路径>` 时，单个 `.py` 源码有效代码行达到 300（WARN）或 500（ERROR） | 扫目录时默认跳过 `tests/` 与 `test_*.py`（加 `--include-tests` 可显式纳入）；笔记围栏篇幅继续由 `RD102`/`RD201` 管理，不重复触发 `CX104` |
 
 ## FastAPI 参数声明闸门
 
@@ -87,6 +91,18 @@ SA204 检查本函数拥有的提交边界；仅修改对象、执行 DML 或 `f
 - 检查 `python`、`py`、`python3` 围栏，不执行示例。不完整的签名／参数片段、只有 `pass` 或 `...` 的纯占位声明、导入和其他语言不按完整函数实现检查。不可解析片段继续由 PY000 报告；识别不了的动态代码仍须人工核对。
 - 必须原样展示的外部代码、错误示例和已发布旧课对照，可使用现有 `python-gate-ignore rules="PY106" reason="具体原因"` 单块标记，并在读者可见的文字中说明用途；空原因不生效，例外不延续到下一个围栏，也不豁免其他规则。不追溯批量修改已发布课程。
 - 这是作者确定的教程规范，不宣称 Python 语法强制所有函数写 docstring。机械检查能确认格式与位置，不能证明用途解释正确或充分。
+
+## 代码复杂度检测与单文件扫描
+
+`check_notes.py` 默认通过 `scripts/code_complexity.py` 对笔记中的 Python 代码块执行 `CX101`–`CX103` 函数级静态复杂度检查；需要同时核对工程源码的复杂度与单文件长度（`CX104`）时，可直接运行独立 CLI：
+
+```bash
+python scripts/code_complexity.py /absolute/path/backend/app
+python scripts/code_complexity.py /absolute/path/backend --config /absolute/path/.formal-docs.json --include-tests --json
+```
+
+- **口径与防误报**：统计单函数指标时只遍历本函数体（排除装饰器、默认参数及嵌套 `def`/`async def`/`class`），无 guard 的 `case _:` / `case x:` 兜底分支不额外计入 CC；`CX102`/`CX104` 基于词法 token 计数，多行字符串中的 `#` 行和 docstring 同行后续语句不会被误扣；`CX103` 不把 `elif` 链或平铺 `with` 计入额外嵌套，但 `else:` 内缩进的 `if` 正常加层。
+- **配置与豁免**：在 `check_notes.py` 中自动读取项目 `.formal-docs.json` 的 `python_complexity`；独立 CLI 仅在显式传入 `--config` 时读取配置文件（也可用 `--cc-warn` 等命令行参数覆盖）。阈值项（`cc_warn`/`cc_error`/`lines_warn`/`lines_error`/`depth_warn`/`depth_error`/`file_lines_warn`/`file_lines_error`）均须为正整数且 `warn <= error`，不支持静默关闭；笔记内确需完整展示复杂主函数时，在对应代码块紧邻上方使用 `python-gate-ignore rules="CX101" reason="..."` 单块豁免，并在正文中配分阶段注释并按需辅以前置原理图。
 
 ## 版本识别与例外
 

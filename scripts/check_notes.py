@@ -27,6 +27,7 @@ from pathlib import Path
 if __package__:
     from . import check_minimal as minimal_gate
     from .code_comments import check_code_comments
+    from .code_complexity import check_code_complexity
     from .function_docstrings import check_function_docstrings
     from .evidence_framing import check_evidence_framing
     from .frontend_gates import check_frontend_practices
@@ -52,6 +53,7 @@ if __package__:
 else:
     import check_minimal as minimal_gate
     from code_comments import check_code_comments
+    from code_complexity import check_code_complexity
     from function_docstrings import check_function_docstrings
     from evidence_framing import check_evidence_framing
     from frontend_gates import check_frontend_practices
@@ -967,6 +969,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_java_practices(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_sql_practices(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
+    findings.extend(Finding(*item) for item in check_code_complexity(lines, markdown_lines, cfg))
     findings.extend(Finding(*item) for item in check_function_docstrings(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=config_dir))
