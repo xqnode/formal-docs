@@ -92,7 +92,7 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 - 文风、配置与扫描范围：[禁用词与配置](banned-phrases.md)。默认中性陈述，项目人称约定优先；配置不能关闭明确不可豁免的规则。
 - 长代码、段落、状态和数值候选、开头记录、防劝退硬闸门（RD201–RD205，含禁止 `<details>` 折叠标签）及段落与表格可读性提示（RD301–RD304）：[阅读负担](reading-burden.md)。RD101–RD104 仅提示复核，RD201–RD205 在草稿级和验收级均报机械 ERROR，RD301–RD304 报 WARN/INFO 不阻断 `--draft`。
 - 函数用途 docstring、版本 API、路由说明、读写事务和业务错误分层：[Python 检查规则](python-gates.md)。
-- 实现代码的必要注释与 COM201：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
+- 实现代码的必要注释与 `COM201`–`COM203`（含结构化字段中文注释 `COM202` 与高分支 `if/except/finally` 漏注提示 `COM203`）：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
 - 正文与表格的 Markdown 渲染安全（禁止裸 `<br>`、表格行内反引号中的 `\|`、`text` 块内宽 ASCII 表 `FMT301`、shell 内嵌多行交互长脚本 `FMT303` 与代码块逐行 `# 「新增」` 刷屏 `FMT304`；宽终端输出提示 `FMT302` 与编号续篇首句 `OPN101`）：[呈现与来源](structure-template.md#呈现与来源)、[运行截图](course-notes.md#运行截图)。
 - 前端（React／Vue）、Java、MySQL：[前端](frontend-tutorials.md)、[Java](java-tutorials.md)、[SQL](sql-tutorials.md)各自维护约定与机械边界。
 - npm 命令和 FastAPI 参数：[npm](command-validation.md#npm-命令闸门)、[FastAPI](python-gates.md#fastapi-参数声明闸门)各自维护主线写法与单块例外。

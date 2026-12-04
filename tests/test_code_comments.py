@@ -254,6 +254,83 @@ class CodeCommentGateTests(unittest.TestCase):
             all_hits = [f for f in check_file(path, {}, None, load_rules()) if f.kind == "COM202"]
             self.assertEqual([h.level for h in all_hits], ["INFO", "ERROR"])
 
+    def test_python_source_scan_enforces_function_inline_comments(self):
+        from scripts.code_comments import check_python_source
+
+        bare = 'def calc(x):\n    """Docstring alone is not enough."""\n' + "\n".join(
+            f"    x += {i}" for i in range(12)
+        ) + "\n    return x\n"
+        hits = check_python_source(bare)
+        self.assertEqual([(h[0], h[2]) for h in hits], [("ERROR", "COM301")])
+
+        commented = (
+            'def calc(x):\n    """Docstring."""\n'
+            + "    # 按阶梯累计基础分值。\n"
+            + "\n".join(f"    x += {i}" for i in range(6))
+            + "\n    # 返回最终结果。\n"
+            + "\n".join(f"    x += {i}" for i in range(6))
+            + "\n    return x\n"
+        )
+        self.assertEqual(check_python_source(commented), [])
+
+        too_dense = (
+            'def calc(x):\n    """Docstring."""\n'
+            + "\n".join(f"    # 第 {i} 步累加。\n    x += {i}" for i in range(11))
+            + "\n    return x\n"
+        )
+        dense_hits = check_python_source(too_dense)
+        self.assertEqual([(h[0], h[2]) for h in dense_hits], [("WARN", "COM302")])
+
+    def test_com203_flags_uncommented_high_branch_if_except_and_finally(self):
+        bare_workflow = (
+            "async def advance(x):\n"
+            "    try:\n"
+            "        if x == 1:\n"
+            "            a = 1\n"
+            "            b = 2\n"
+            "            c = 3\n"
+            "            d = 4\n"
+            "            return a + b + c + d\n"
+            "        elif x == 2:\n"
+            "            return 2\n"
+            "    except ValueError:\n"
+            "        y = 1\n"
+            "        z = 2\n"
+            "        return y + z\n"
+            "    finally:\n"
+            "        stop()\n"
+            "        with suppress(RuntimeError):\n"
+            "            wait()\n"
+        )
+        hits = self.findings(bare_workflow, kinds=("COM203",))
+        self.assertEqual(len(hits), 3, hits)
+        self.assertTrue(all(h.level == "WARN" for h in hits))
+
+        commented_workflow = (
+            "async def advance(x):\n"
+            "    try:\n"
+            "        # 命中中断恢复分支时构造新载荷继续执行。\n"
+            "        if x == 1:\n"
+            "            a = 1\n"
+            "            b = 2\n"
+            "            c = 3\n"
+            "            d = 4\n"
+            "            return a + b + c + d\n"
+            "        elif x == 2:\n"
+            "            return 2\n"
+            "    except ValueError:\n"
+            "        # 可预期校验失败统一回滚并记录原因。\n"
+            "        y = 1\n"
+            "        z = 2\n"
+            "        return y + z\n"
+            "    finally:\n"
+            "        # 停机先等待后台任务退出再关闭数据库连接。\n"
+            "        stop()\n"
+            "        with suppress(RuntimeError):\n"
+            "            wait()\n"
+        )
+        self.assertEqual(self.findings(commented_workflow, kinds=("COM203",)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

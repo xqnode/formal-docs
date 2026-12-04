@@ -460,8 +460,108 @@ def python_schema_field_findings(code: str, opening: int, ignores: dict[str, str
     return findings
 
 
+def _has_comment_near(
+    start_line: int, end_line: int, raw_lines: list[str], comment_lines: set[int]
+) -> bool:
+    """Return True if an explanatory comment appears inside [start_line, end_line] or directly above start_line."""
+    if any(ln in comment_lines for ln in range(start_line, end_line + 1)):
+        return True
+    cursor = start_line - 1
+    while cursor >= 1 and (not raw_lines[cursor - 1].strip() or raw_lines[cursor - 1].lstrip().startswith("#")):
+        if cursor in comment_lines:
+            return True
+        if not raw_lines[cursor - 1].strip():
+            break
+        cursor -= 1
+    return False
+
+
+def python_branch_comment_findings(code: str, opening: int, ignores: dict[str, str]) -> list[tuple[str, int, str, str]]:
+    """COM203 (WARN): Flag uncommented substantial if/except/finally blocks in multi-branch Python functions."""
+    dedented = textwrap.dedent(code)
+    try:
+        tree = ast.parse(dedented)
+    except SyntaxError:
+        return []
+
+    raw_lines = dedented.splitlines()
+    comment_lines: set[int] = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(dedented).readline):
+            if token.type == tokenize.COMMENT and explanatory(token.string):
+                comment_lines.update(range(token.start[0], token.end[0] + 1))
+    except (tokenize.TokenError, IndentationError):
+        return []
+
+    findings: list[tuple[str, int, str, str]] = []
+    reason = ignores.get("COM203")
+    seen_lines: set[int] = set()
+
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        branch_count = sum(
+            1 for n in ast.walk(fn) if isinstance(n, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler))
+        )
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Try) and node.finalbody:
+                f_start = node.finalbody[0].lineno
+                f_end = node.finalbody[-1].end_lineno or f_start
+                # Locate the `finally:` header line immediately above the first statement in finalbody.
+                header_line = f_start
+                for ln in range(f_start - 1, max(0, node.lineno - 1), -1):
+                    if re.match(r"^\s*finally\s*:", raw_lines[ln - 1]):
+                        header_line = ln
+                        break
+                if (f_end - f_start + 1) >= 3 and header_line not in seen_lines:
+                    if not _has_comment_near(header_line, f_end, raw_lines, comment_lines):
+                        seen_lines.add(header_line)
+                        findings.append((
+                            "INFO" if reason else "WARN",
+                            opening + header_line,
+                            "COM203",
+                            f"单块例外：{reason}" if reason else (
+                                f"函数 {fn.name}() 的 finally 清理块（{f_end - f_start + 1} 行）缺少顺序或原因注释；"
+                                "停机或释放资源时建议用 1 句中文说明回收顺序与异常忽略边界"
+                            ),
+                        ))
+            if branch_count < 3:
+                continue
+            if isinstance(node, ast.If) and node.body:
+                b_start = node.lineno
+                b_end = node.body[-1].end_lineno or b_start
+                if (b_end - b_start + 1) >= 6 and b_start not in seen_lines:
+                    if not _has_comment_near(b_start, b_end, raw_lines, comment_lines):
+                        seen_lines.add(b_start)
+                        findings.append((
+                            "INFO" if reason else "WARN",
+                            opening + b_start,
+                            "COM203",
+                            f"单块例外：{reason}" if reason else (
+                                f"函数 {fn.name}() 的 if 分支（{b_end - b_start + 1} 行）缺少意图注释；"
+                                "建议用 1 句中文说明触发条件或业务流转原因"
+                            ),
+                        ))
+            elif isinstance(node, ast.ExceptHandler) and node.body:
+                b_start = node.lineno
+                b_end = node.body[-1].end_lineno or b_start
+                if (b_end - b_start + 1) >= 4 and b_start not in seen_lines:
+                    if not _has_comment_near(b_start, b_end, raw_lines, comment_lines):
+                        seen_lines.add(b_start)
+                        findings.append((
+                            "INFO" if reason else "WARN",
+                            opening + b_start,
+                            "COM203",
+                            f"单块例外：{reason}" if reason else (
+                                f"函数 {fn.name}() 的 except 异常处理块（{b_end - b_start + 1} 行）缺少原因注释；"
+                                "建议用 1 句中文说明为何吞掉/回滚或收敛为目标状态"
+                            ),
+                        ))
+    return findings
+
+
 def check_code_comments(lines, markdown_lines):
-    """COM201 & COM202 check one fenced implementation/schema block at a time."""
+    """COM201, COM202 & COM203 check one fenced implementation/schema block at a time."""
     findings, body, language, opening, ignores = [], [], "", 0, {}
 
     def finish():
@@ -470,6 +570,7 @@ def check_code_comments(lines, markdown_lines):
         code = "\n".join(body)
         if language in PYTHON:
             findings.extend(python_schema_field_findings(code, opening, ignores))
+            findings.extend(python_branch_comment_findings(code, opening, ignores))
         count, has_comment, pure_config, span, span_start = (
             python_example(code) if language in PYTHON else web_example(code, language)
         )
@@ -498,7 +599,11 @@ def check_code_comments(lines, markdown_lines):
         if kind == "comment":
             match = COMMENT_IGNORE.fullmatch(line)
             if match and match[2].strip():
-                ignores = {r.strip(): match[2].strip() for r in match[1].split(",") if r.strip() in {"COM201", "COM202"}}
+                ignores = {
+                    r.strip(): match[2].strip()
+                    for r in match[1].split(",")
+                    if r.strip() in {"COM201", "COM202", "COM203"}
+                }
             else:
                 ignores = {}
         elif kind == "open":
@@ -511,3 +616,123 @@ def check_code_comments(lines, markdown_lines):
         elif line.strip():
             ignores = {}
     return findings
+
+
+SOURCE_MIN_FUNC_LINES = 12
+SOURCE_MAX_UNCOMMENTED_SPAN = 12
+SOURCE_MAX_COMMENT_RATIO = 0.35
+
+
+def _count_explanatory_comment_lines(code: str) -> int:
+    """Count distinct lines containing explanatory comments in a Python snippet."""
+    lines: set[int] = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(textwrap.dedent(code)).readline):
+            if token.type == tokenize.COMMENT and explanatory(token.string):
+                lines.update(range(token.start[0], token.end[0] + 1))
+    except (tokenize.TokenError, IndentationError):
+        return 0
+    return len(lines)
+
+
+def check_python_source(
+    code: str,
+    *,
+    min_func_lines: int = SOURCE_MIN_FUNC_LINES,
+    max_span: int = SOURCE_MAX_UNCOMMENTED_SPAN,
+    max_ratio: float = SOURCE_MAX_COMMENT_RATIO,
+) -> list[tuple[str, int, str, str]]:
+    """Scan a standalone .py source file for schema field comments (COM202), missing comments (COM301), and dense comments (COM302)."""
+    findings: list[tuple[str, int, str, str]] = (
+        list(python_schema_field_findings(code, 0, {}))
+        + list(python_branch_comment_findings(code, 0, {}))
+    )
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return findings
+
+    raw_lines = code.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        start = node.lineno
+        end = node.end_lineno or start
+        snippet = "\n".join(raw_lines[start - 1 : end])
+        count, has_comment, pure_config, span, span_start = python_example(snippet)
+        if pure_config:
+            continue
+        if count >= min_func_lines and not has_comment:
+            findings.append((
+                "ERROR",
+                start,
+                "COM301",
+                f"函数 {node.name}() 含 {count} 行有效代码但缺少函数内说明性注释（阈值 {min_func_lines}，docstring 不替代步骤/分支注释）",
+            ))
+        elif span > max_span:
+            findings.append((
+                "ERROR",
+                start + (span_start or 1) - 1,
+                "COM301",
+                f"函数 {node.name}() 存在连续 {span} 行有效代码无说明性注释（上限 {max_span}），请在关键分支、公式或边界处理处补充中文注释",
+            ))
+        elif count >= min_func_lines and max_ratio > 0:
+            comment_count = _count_explanatory_comment_lines(snippet)
+            ratio = comment_count / count
+            if ratio > max_ratio:
+                findings.append((
+                    "WARN",
+                    start,
+                    "COM302",
+                    f"函数 {node.name}() 注释过密（{comment_count} 行注释 / {count} 行有效代码 = {ratio * 100:.0f}%，上限 {max_ratio * 100:.0f}%），建议合并为阶段或原因级注释，避免逐行复述语法",
+                ))
+    findings.sort(key=lambda item: (item[1], item[2]))
+    return findings
+
+
+def _cli_main(argv: list[str] | None = None) -> int:
+    import argparse
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description="检查 Python 源码文件中的函数内注释密度与结构化字段中文注释。")
+    parser.add_argument("paths", nargs="+", help="待扫描的 .py 文件或目录路径")
+    parser.add_argument("--min-lines", type=int, default=SOURCE_MIN_FUNC_LINES, help="要求函数内至少 1 条注释的有效行数阈值")
+    parser.add_argument("--max-span", type=int, default=SOURCE_MAX_UNCOMMENTED_SPAN, help="函数内允许连续无注释的最大有效行数")
+    parser.add_argument("--max-ratio", type=float, default=SOURCE_MAX_COMMENT_RATIO, help="函数内注释行占有效代码行的告警上限比例")
+    args = parser.parse_args(argv)
+
+    files: list[Path] = []
+    for raw in args.paths:
+        p = Path(raw)
+        if p.is_file() and p.suffix == ".py":
+            files.append(p)
+        elif p.is_dir():
+            files.extend(sorted(p.rglob("*.py")))
+    if not files:
+        print("未找到可扫描的 .py 文件。")
+        return 0
+
+    total_errors = 0
+    total_warns = 0
+    for fp in files:
+        text = fp.read_text(encoding="utf-8")
+        hits = check_python_source(
+            text,
+            min_func_lines=args.min_lines,
+            max_span=args.max_span,
+            max_ratio=args.max_ratio,
+        )
+        if hits:
+            print(f"\n=== {fp.resolve()} ===")
+            for level, lineno, code_id, msg in hits:
+                print(f"  {level:<5} L{lineno:<4} [{code_id}] {msg}")
+                if level == "ERROR":
+                    total_errors += 1
+                elif level == "WARN":
+                    total_warns += 1
+    print(f"\n扫描 {len(files)} 个 .py 文件，合计：ERROR {total_errors} / WARN {total_warns}")
+    return 1 if total_errors else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli_main())
