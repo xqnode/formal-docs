@@ -561,10 +561,14 @@ def check_markdown_rendering(lines) -> list[Finding]:
 ASCII_TABLE_DIVIDER = re.compile(r"^\s*(?:\+[-=]{2,})+\+?\s*$|^\s*[-=]{3,}\+[-=+]{3,}\s*$")
 SERIES_FOLLOWUP_NAME = re.compile(r"^(?:0?[2-9]|[1-9]\d)[\.\-_\s]")
 PLAIN_TEXT_FENCE_LANGS = {"", "text", "txt", "plain", "output", "console"}
+SHELL_FENCE_LANGS = {"powershell", "pwsh", "ps1", "bash", "sh", "zsh", "shell", "cmd", "bat"}
+SHELL_HEREDOC_START = re.compile(r"^\s*@['\"]\s*$|<<-?\s*['\"]?[A-Za-z_][A-Za-z0-9_]*['\"]?")
+SHELL_INLINE_SCRIPT = re.compile(r"\b(?:python3?|py|node|psql|mysql)\b[^\n]*\s-(?:c|e)\s+['\"]", re.IGNORECASE)
+INLINE_ADDED_TAG = re.compile(r"(?:#|//)\s*(?:[「【\[]\s*新增\s*[」】\]]|新增\s*$)")
 
 
 def check_text_fence_readability(lines) -> list[Finding]:
-    """Flag ASCII tables (FMT301 ERROR) and wide terminal dumps (FMT302 WARN) in text fences."""
+    """Flag ASCII tables (FMT301), wide dumps (FMT302), inline shell scripts (FMT303), and added-tag spam (FMT304)."""
     findings: list[Finding] = []
     block_lang: str | None = None
     block_start = 0
@@ -574,6 +578,7 @@ def check_text_fence_readability(lines) -> list[Finding]:
         nonlocal block_lang, block_start, block_lines
         if block_lang is None:
             return
+        non_empty = [ln for _, ln in block_lines if ln.strip()]
         if block_lang in PLAIN_TEXT_FENCE_LANGS and block_lines:
             has_divider = any(ASCII_TABLE_DIVIDER.match(ln) for _, ln in block_lines)
             pipe_rows = sum(1 for _, ln in block_lines if "|" in ln)
@@ -585,7 +590,6 @@ def check_text_fence_readability(lines) -> list[Finding]:
                     "FMT301 text 代码块禁止粘贴宽 ASCII 表格（在网页端易自动折行碎裂）；请改用标准 Markdown 表格",
                 ))
             else:
-                non_empty = [ln for _, ln in block_lines if ln.strip()]
                 max_len = max((len(ln) for ln in non_empty), default=0)
                 if len(non_empty) >= 4 and max_len > 92:
                     findings.append(Finding(
@@ -595,6 +599,28 @@ def check_text_fence_readability(lines) -> list[Finding]:
                         f"FMT302 终端/文本输出块较宽（最长行 {max_len} 字符，在文章栏宽内易折行）；"
                         "建议用 scripts/render_terminal_shot.mjs 生成 2× 无损深色终端截图，或改用精简 Markdown 表格",
                     ))
+        elif block_lang in SHELL_FENCE_LANGS and len(non_empty) >= 4:
+            has_heredoc = any(SHELL_HEREDOC_START.search(ln) for ln in non_empty)
+            has_multiline_inline = any(SHELL_INLINE_SCRIPT.search(ln) for ln in non_empty)
+            if has_heredoc or has_multiline_inline:
+                findings.append(Finding(
+                    "ERROR",
+                    block_start,
+                    "排版渲染",
+                    f"FMT303 shell 代码块禁止内嵌多行交互长脚本（{len(non_empty)} 行 here-string/heredoc 或多行 -c/-e，"
+                    "网页高亮易整块染红折行且观感差）；请改用工程内 unittest/脚本单行运行、标准 SQL 查询或终端结果截图",
+                ))
+        if block_lang not in {"diff", "patch"} and block_lines:
+            tag_lines = [ln_no for ln_no, ln in block_lines if INLINE_ADDED_TAG.search(ln)]
+            has_consecutive = any(b - a == 1 for a, b in zip(tag_lines, tag_lines[1:]))
+            if len(tag_lines) >= 3 or has_consecutive:
+                findings.append(Finding(
+                    "ERROR",
+                    tag_lines[0],
+                    "排版渲染",
+                    f"FMT304 代码块禁止逐行堆叠 `# 「新增」` / `// 「新增」` 增量标记（命中 {len(tag_lines)} 行，易造成版面杂乱与折行）；"
+                    "请移除行尾新增标签，改在代码上方用 1 句导读说明相对上一节的改动点并保留正常中文注释",
+                ))
         block_lang = None
         block_start = 0
         block_lines = []

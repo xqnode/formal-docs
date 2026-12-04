@@ -779,6 +779,58 @@ class CheckNotesTests(unittest.TestCase):
         findings_ok = check_file(with_shot, {}, None, self.rules)
         self.assertFalse(any("SHOT101" in f.detail for f in findings_ok), findings_ok)
 
+    def test_shell_inline_script_and_added_tag_spam_blocked(self):
+        bad = self.write_note(
+            "## 1. 验证\n\n"
+            "```powershell\n"
+            "@'\n"
+            "import asyncio\n"
+            "print('a')\n"
+            "print('b')\n"
+            "'@ | uv run --directory backend python -\n"
+            "```\n\n"
+            "```python\n"
+            "def f(x):\n"
+            "    a = x + 1  # 「新增」\n"
+            "    b = a + 2  # 「新增」\n"
+            "    return b\n"
+            "```\n",
+            "bad_fmt303_304.md",
+        )
+        findings = check_file(bad, {}, None, self.rules)
+        self.assertTrue(any(f.level == "ERROR" and "FMT303" in f.detail for f in findings), findings)
+        self.assertTrue(any(f.level == "ERROR" and "FMT304" in f.detail for f in findings), findings)
+
+        bad_py_c = self.write_note(
+            "## 1. 验证\n\n"
+            "```powershell\n"
+            "uv run python -c \"import asyncio\n"
+            "async def f():\n"
+            "    print(1)\n"
+            "asyncio.run(f())\"\n"
+            "```\n",
+            "bad_fmt303_py_c.md",
+        )
+        self.assertTrue(
+            any(f.level == "ERROR" and "FMT303" in f.detail for f in check_file(bad_py_c, {}, None, self.rules))
+        )
+
+        good = self.write_note(
+            "## 1. 验证\n\n"
+            "```powershell\n"
+            "uv run --locked python -m unittest tests/test_demo.py -v\n"
+            "uv run --locked ruff check\n"
+            "```\n\n"
+            "```python\n"
+            "def f(x):\n"
+            "    # 仅保留正常中文说明，避免行尾刷屏标记。\n"
+            "    return x + 1\n"
+            "```\n",
+            "good_fmt303_304.md",
+        )
+        good_findings = check_file(good, {}, None, self.rules)
+        self.assertFalse(any("FMT303" in f.detail or "FMT304" in f.detail for f in good_findings), good_findings)
+
 
 if __name__ == "__main__":
     unittest.main()
