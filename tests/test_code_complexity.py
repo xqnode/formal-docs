@@ -323,6 +323,39 @@ class CodeComplexityTest(unittest.TestCase):
             findings_bad, _ = code_complexity.check_python_file(bad_utf8)
             self.assertEqual([(lvl, rule) for lvl, _, rule, _ in findings_bad], [("ERROR", "CX000")])
 
+    def test_changed_lines_filters_to_touched_functions_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            py_file = root / "sample.py"
+            branches = "\n".join(f"    if x == {i}:\n        return {i}" for i in range(13))
+            py_file.write_text(
+                f"def untouched_complex(x):\n{branches}\n    return -1\n\n"
+                "def touched_simple(y):\n    return y + 1\n",
+                encoding="utf-8",
+            )
+            # Only line 30 (inside touched_simple) changed -> untouched_complex must not be reported.
+            lines_count = len(py_file.read_text(encoding="utf-8").splitlines())
+            findings, summary = code_complexity.check_python_file(py_file, changed_lines={lines_count})
+            self.assertEqual(findings, [])
+            self.assertEqual(summary["functions"], 1)
+
+            # Parse git diff unified=0 hunk and verify changed line mapping.
+            diff_text = f"+++ b/sample.py\n@@ -1,0 +1,3 @@\n"
+            parsed = code_complexity.parse_git_diff_changed_lines(diff_text, root)
+            self.assertEqual(parsed[py_file.resolve()], {1, 2, 3})
+            findings2, summary2 = code_complexity.check_python_file(py_file, changed_lines=parsed[py_file.resolve()])
+            self.assertTrue(any(rule == "CX101" for _, _, rule, _ in findings2), findings2)
+            self.assertEqual(summary2["functions"], 1)
+
+            # Deletion-only hunk anchored at closing line of untouched_complex (deleted sibling after it) must NOT scan untouched_complex
+            del_diff = "+++ b/sample.py\n@@ -29,2 +28,0 @@\n"
+            added_lines, del_anchors = code_complexity.parse_git_diff_changes(del_diff, root)[py_file.resolve()]
+            findings3, summary3 = code_complexity.check_python_file(
+                py_file, changed_lines=added_lines, deletion_anchors=del_anchors
+            )
+            self.assertEqual(findings3, [])
+            self.assertEqual(summary3["functions"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

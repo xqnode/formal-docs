@@ -974,6 +974,22 @@ class ProseReadabilityTests(unittest.TestCase):
         self.assertIn("RD303", res.stdout)
         self.assertIn("RD304", res.stdout)
 
+    def test_rd307_flags_dense_paragraph_and_list_without_overlapping_rd301_or_rd306(self):
+        dense_para = "这是需要拆分讲解的较长段落内容说明。" * 18  # 306 chars (>260 and <400)
+        short_para = "简短说明。" * 10  # 50 chars
+        dense_list = "\n".join(
+            f"- 第 {i} 条列表项：" + "解释具体执行条件与边界表现。" * 12  # ~162 chars each, 5 items = ~810 chars > 700
+            for i in range(1, 6)
+        )
+        doc = f"## 定位检查\n\n{dense_para}\n\n{short_para}\n\n{dense_list}\n"
+        findings = check_prose_readability(doc, markdown_lines)
+        rd307 = [item for item in findings if "RD307" in item[3]]
+        rd301 = [item for item in findings if "RD301" in item[3]]
+        rd306 = [item for item in findings if "RD306" in item[3]]
+        self.assertEqual(len(rd307), 2, findings)
+        self.assertEqual(rd301, [])
+        self.assertEqual(rd306, [])
+
 
 if __name__ == "__main__":
     unittest.main()

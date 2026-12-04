@@ -142,6 +142,45 @@ class DiagramVarietyTest(unittest.TestCase):
                 ("WARN", 9, "DIAG102"),
             ])
 
+    def test_svg_density_diag103_diag104_and_ignore(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            img_dir = root / "images"
+            img_dir.mkdir()
+            dense_text = "说明文字" * 200  # 800 chars > 750 ERROR
+            (img_dir / "10-dense.svg").write_text(
+                "<!-- diagram-type: dense-flow -->\n"
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1120 600'>\n"
+                "  <rect x='40' y='80' width='320' height='150'/>\n"
+                "  <text x='60' y='110'>卡片标题</text>\n"
+                "  <text x='60' y='135'>第2行说明</text>\n"
+                "  <text x='60' y='160'>第3行说明</text>\n"
+                f"  <text x='60' y='185'>{dense_text}</text>\n"
+                "</svg>\n",
+                encoding="utf-8",
+            )
+            (img_dir / "10-ignored.svg").write_text(
+                "<!-- diagram-type: dense-exempt -->\n"
+                '<!-- formal-docs: diagram-density-ignore rules="DIAG103,DIAG104" reason="完整对照图需保留标签" -->\n'
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1120 600'>\n"
+                "  <rect x='40' y='80' width='320' height='150'/>\n"
+                "  <text x='60' y='110'>卡片标题</text>\n"
+                "  <text x='60' y='135'>第2行</text>\n"
+                "  <text x='60' y='160'>第3行</text>\n"
+                f"  <text x='60' y='185'>{dense_text}</text>\n"
+                "</svg>\n",
+                encoding="utf-8",
+            )
+            doc = root / "10. 密度测试.md"
+            text = "## 1. 架构\n\n![密图](images/10-dense.svg)\n\n![豁免图](images/10-ignored.svg)\n"
+            doc.write_text(text, encoding="utf-8")
+            hits = diagram_variety.check_diagram_variety(doc, text, check_notes.markdown_lines)
+            summary = [(lvl, d.split()[0]) for lvl, _, _, d in hits]
+            self.assertIn(("ERROR", "DIAG103"), summary)
+            self.assertIn(("WARN", "DIAG104"), summary)
+            self.assertIn(("INFO", "DIAG103"), summary)
+            self.assertIn(("INFO", "DIAG104"), summary)
+
 
 if __name__ == "__main__":
     unittest.main()

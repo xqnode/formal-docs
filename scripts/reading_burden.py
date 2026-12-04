@@ -30,6 +30,7 @@ BURDEN_MAX_DATA_LINES = 45
 BURDEN_MAX_SHELL_LINES = 40
 BURDEN_REPEAT_MIN_LINES = 35
 PROSE_BRICK_CHARS = 400
+PROSE_DENSE_PARAGRAPH_CHARS = 260
 PROSE_PAREN_CHARS = 80
 PROSE_INLINE_CODE_SPANS = 15
 PROSE_TABLE_CELL_CHARS = 180
@@ -37,6 +38,8 @@ PROSE_SENTENCE_CHARS = 200
 PROSE_SENTENCE_CODE_CAP = 8
 PROSE_LIST_WALL_CHARS = 1200
 PROSE_LIST_WALL_ITEMS = 6
+PROSE_DENSE_LIST_CHARS = 700
+PROSE_DENSE_LIST_ITEMS = 5
 BURDEN_DATA_LANGUAGES = frozenset({
     "json", "jsonc", "yaml", "yml", "toml", "xml",
     "text", "txt", "output", "plain", "log", "csv",
@@ -1624,11 +1627,12 @@ def _contiguous_list_walls(text: str, scanner) -> list[tuple[int, int, int]]:
 
 def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
     """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), dense inline code (RD303),
-    bloated Markdown table cells (RD304), overlong run-on sentences (RD305), and long list walls (RD306).
+    bloated Markdown table cells (RD304), overlong run-on sentences (RD305), long list walls (RD306),
+    and dense paragraphs/lists (RD307).
 
-    RD301-RD302 and RD305 inspect ordinary prose paragraphs, list items, and blockquotes;
+    RD301-RD302, RD305, and paragraph RD307 inspect ordinary prose paragraphs, list items, and blockquotes;
     RD303 inspects ordinary prose paragraphs only; RD304 inspects GFM table cells;
-    RD306 inspects contiguous same-kind list groups (including loose lists) outside code blocks and comments.
+    RD306 and list RD307 inspect contiguous same-kind list groups (including loose lists) outside code blocks and comments.
     """
     text = normalized_source(text)
     findings: list[tuple[str, int, str, str]] = []
@@ -1640,6 +1644,12 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
                 "WARN", start_line, "段落可读性",
                 f"RD301 单段正文达 {char_count} 字（建议不超过 {PROSE_BRICK_CHARS - 1} 字）；"
                 "单段砖头不利于扫读，建议按独立观点拆成 2～4 行短段或列表",
+            ))
+        elif char_count > PROSE_DENSE_PARAGRAPH_CHARS:
+            findings.append((
+                "WARN", start_line, "段落可读性",
+                f"RD307 单段正文达 {char_count} 字（超过 {PROSE_DENSE_PARAGRAPH_CHARS} 字定位阈值）；"
+                "可复核能否拆成短段、表格或删去与图/码重复的复述",
             ))
         for open_idx, paren_chars in _overlong_parens(paren_text):
             line_no = start_line + paren_text[:open_idx].count("\n")
@@ -1667,6 +1677,12 @@ def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str
                 "WARN", list_start, "段落可读性",
                 f"RD306 连续列表达 {item_count} 条、累计 {list_chars} 字（建议分组或控制在 {PROSE_LIST_WALL_CHARS - 1} 字内）；"
                 "长列表墙不利于定位重点，建议按主题拆成小节、表格或图示",
+            ))
+        elif item_count >= PROSE_DENSE_LIST_ITEMS and list_chars > PROSE_DENSE_LIST_CHARS:
+            findings.append((
+                "WARN", list_start, "段落可读性",
+                f"RD307 连续列表达 {item_count} 条、累计 {list_chars} 字（超过 {PROSE_DENSE_LIST_CHARS} 字定位阈值）；"
+                "可复核能否精简复述、拆分组或改用对照表",
             ))
     for line_no, row_text in _markdown_table_rows(text, scanner):
         for col_idx, cell_text in enumerate(_table_cells(row_text), 1):
