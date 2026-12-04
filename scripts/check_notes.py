@@ -558,6 +558,133 @@ def check_markdown_rendering(lines) -> list[Finding]:
     return findings
 
 
+ASCII_TABLE_DIVIDER = re.compile(r"^\s*(?:\+[-=]{2,})+\+?\s*$|^\s*[-=]{3,}\+[-=+]{3,}\s*$")
+SERIES_FOLLOWUP_NAME = re.compile(r"^(?:0?[2-9]|[1-9]\d)[\.\-_\s]")
+PLAIN_TEXT_FENCE_LANGS = {"", "text", "txt", "plain", "output", "console"}
+
+
+def check_text_fence_readability(lines) -> list[Finding]:
+    """Flag ASCII tables (FMT301 ERROR) and wide terminal dumps (FMT302 WARN) in text fences."""
+    findings: list[Finding] = []
+    block_lang: str | None = None
+    block_start = 0
+    block_lines: list[tuple[int, str]] = []
+
+    def flush_block() -> None:
+        nonlocal block_lang, block_start, block_lines
+        if block_lang is None:
+            return
+        if block_lang in PLAIN_TEXT_FENCE_LANGS and block_lines:
+            has_divider = any(ASCII_TABLE_DIVIDER.match(ln) for _, ln in block_lines)
+            pipe_rows = sum(1 for _, ln in block_lines if "|" in ln)
+            if has_divider and pipe_rows >= 2:
+                findings.append(Finding(
+                    "ERROR",
+                    block_start,
+                    "排版渲染",
+                    "FMT301 text 代码块禁止粘贴宽 ASCII 表格（在网页端易自动折行碎裂）；请改用标准 Markdown 表格",
+                ))
+            else:
+                non_empty = [ln for _, ln in block_lines if ln.strip()]
+                max_len = max((len(ln) for ln in non_empty), default=0)
+                if len(non_empty) >= 4 and max_len > 92:
+                    findings.append(Finding(
+                        "WARN",
+                        block_start,
+                        "排版渲染",
+                        f"FMT302 终端/文本输出块较宽（最长行 {max_len} 字符，在文章栏宽内易折行）；"
+                        "建议用 scripts/render_terminal_shot.mjs 生成 2× 无损深色终端截图，或改用精简 Markdown 表格",
+                    ))
+        block_lang = None
+        block_start = 0
+        block_lines = []
+
+    for number, line, kind, _ in markdown_lines(lines, normalized=True):
+        if kind == "open":
+            flush_block()
+            m = FENCE.match(lines[number - 1])
+            info = (m.group(2) if m else "").strip().split()
+            block_lang = (info[0].lower() if info else "")
+            block_start = number
+            block_lines = []
+        elif kind == "body" and block_lang is not None:
+            block_lines.append((number, line))
+        elif kind == "close":
+            flush_block()
+    flush_block()
+    return findings
+
+
+def check_series_opening(path: Path, lines) -> list[Finding]:
+    """Warn when a numbered follow-up lesson opens with '第 NN 节' instead of '上一节'."""
+    if not SERIES_FOLLOWUP_NAME.match(path.name):
+        return []
+    heading_rx = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+    for number, raw_line, kind, context in _iter_masked_lines(lines):
+        if kind != "text" or context:
+            continue
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if heading_rx.match(raw_line):
+            return []
+        if re.match(r"^第\s*\d+\s*节", stripped):
+            return [Finding(
+                "WARN",
+                number,
+                "开头衔接",
+                "OPN101 编号系列续篇首句建议以「上一节」承接，避免用「第 NN 节」替代固定开篇口吻（见 references/course-notes.md#课程开头与试读）",
+            )]
+        return []
+    return []
+
+
+MD_IMAGE_LINK = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
+UI_VERIFY_CUE = re.compile(
+    r"Swagger|/docs\b|Authorize|Execute|打开浏览器|浏览器打开|打开页面|前端页面|界面效果|Network\s*面板|localhost:5173",
+    re.IGNORECASE,
+)
+
+
+def check_missing_runtime_screenshots(path: Path, lines) -> list[Finding]:
+    """Warn (SHOT101) when UI/Swagger verification prose has zero non-SVG runtime screenshots."""
+    has_h2 = False
+    first_cue: tuple[int, str] | None = None
+    runtime_shots = 0
+
+    for number, raw_line, kind, _ in _iter_masked_lines(lines):
+        if kind != "text":
+            continue
+        if raw_line.lstrip().startswith("## "):
+            has_h2 = True
+        for m in MD_IMAGE_LINK.finditer(raw_line):
+            target = m.group(1).split("?", 1)[0].split("#", 1)[0]
+            low = target.lower()
+            if low.endswith(".svg"):
+                continue
+            if low.endswith((".webp", ".png", ".jpg", ".jpeg")):
+                if not low.startswith(("http://", "https://", "/")):
+                    img_path = (path.parent / target).resolve()
+                    if img_path.with_suffix(".svg").exists():
+                        continue
+                runtime_shots += 1
+        if first_cue is None:
+            cue = UI_VERIFY_CUE.search(raw_line)
+            if cue:
+                first_cue = (number, cue.group(0))
+
+    if has_h2 and first_cue is not None and runtime_shots == 0:
+        line_no, cue_text = first_cue
+        return [Finding(
+            "WARN",
+            line_no,
+            "运行截图",
+            f"SHOT101 正文包含界面/接口实操验证（命中「{cue_text}」），但全文未检测到真实页面或运行截图"
+            "（已排除同名 .svg 生成的原理图）；请按 references/course-notes.md#运行截图 核实并补齐关键运行截图",
+        )]
+    return []
+
+
 def check_npm_commands(lines):
     """Keep npm.cmd out of the teaching mainline, with a local troubleshooting exception."""
     token = re.compile(r"(?<![\w.-])npm\.cmd(?![\w.-])", re.IGNORECASE)
@@ -968,6 +1095,9 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(check_os_specific_commands(lines))
     findings.extend(check_screenshot_placeholders(lines))
     findings.extend(check_markdown_rendering(lines))
+    findings.extend(check_text_fence_readability(lines))
+    findings.extend(check_series_opening(path, lines))
+    findings.extend(check_missing_runtime_screenshots(path, lines))
     findings.extend(check_fastapi_annotations(lines))
     findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
     findings.extend(Finding(*item) for item in check_frontend_practices(lines, markdown_lines))

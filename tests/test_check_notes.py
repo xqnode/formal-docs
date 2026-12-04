@@ -729,6 +729,56 @@ class CheckNotesTests(unittest.TestCase):
         bad_findings = check_file(note, {}, None, bad_rules)
         self.assertTrue(any(f.kind == "规则配置" and f.level == "ERROR" for f in bad_findings))
 
+    def test_text_fence_ascii_table_wide_terminal_and_series_opening(self):
+        note = self.write_note(
+            "第 10 节已接入基础查询。\n\n"
+            "## 1. 查询结果\n\n"
+            "```text\n"
+            " step | source | status\n"
+            "------+--------+--------\n"
+            "    0 | loop   | ok\n"
+            "```\n\n"
+            "```text\n"
+            "0 ('prepare',) ['inquiry_id', 'sales_order_id'] None\n"
+            "1 ('select_suppliers',) ['inquiry_id', 'sales_order', 'sales_order_id', 'shortages'] None\n"
+            "2 ('send_to_suppliers',) ['inquiry_id', 'rule_refs', 'rule_requirements', 'sales_order', 'shortages', 'suppliers'] None\n"
+            "3 () ['inquiry_id', 'rule_refs', 'sales_order', 'shortages', 'status', 'suppliers'] waiting_replies\n"
+            "```\n",
+            "11. 持久化检查点.md",
+        )
+        findings = check_file(note, {}, None, self.rules)
+        self.assertTrue(any(f.level == "ERROR" and "FMT301" in f.detail for f in findings), findings)
+        self.assertTrue(any(f.level == "WARN" and "FMT302" in f.detail for f in findings), findings)
+        self.assertTrue(any(f.level == "WARN" and "OPN101" in f.detail for f in findings), findings)
+
+        clean_first = self.write_note("第 1 节介绍环境搭建。\n\n## 1. 启动\n", "01. 课程介绍.md")
+        clean_findings = check_file(clean_first, {}, None, self.rules)
+        self.assertFalse(any("OPN101" in f.detail for f in clean_findings), clean_findings)
+
+    def test_missing_runtime_screenshot_detection_excludes_svg_diagrams(self):
+        img_dir = Path(self.temp.name) / "images"
+        img_dir.mkdir(exist_ok=True)
+        (img_dir / "arch.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>", encoding="utf-8")
+        (img_dir / "arch.webp").write_bytes(b"RIFF")
+        (img_dir / "swagger.webp").write_bytes(b"RIFF")
+
+        no_shot = self.write_note(
+            "## 1. 架构\n\n![架构](images/arch.webp)\n\n"
+            "## 2. 运行验证\n\n打开 Swagger 文档并点击 Execute 执行接口。\n",
+            "demo_no_shot.md",
+        )
+        findings = check_file(no_shot, {}, None, self.rules)
+        self.assertTrue(any(f.level == "WARN" and "SHOT101" in f.detail for f in findings), findings)
+
+        with_shot = self.write_note(
+            "## 1. 架构\n\n![架构](images/arch.webp)\n\n"
+            "## 2. 运行验证\n\n打开 Swagger 文档并点击 Execute 执行接口。\n\n"
+            "![接口响应](images/swagger.webp)\n",
+            "demo_with_shot.md",
+        )
+        findings_ok = check_file(with_shot, {}, None, self.rules)
+        self.assertFalse(any("SHOT101" in f.detail for f in findings_ok), findings_ok)
+
 
 if __name__ == "__main__":
     unittest.main()
