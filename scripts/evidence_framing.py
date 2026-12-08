@@ -18,6 +18,32 @@ NEGATION = re.compile(r"(?:不|未|没有|并非|不是|不能|无法)(?:任何|
 INLINE_CODE = re.compile(r"(`+).*?\1")
 HEADING = re.compile(r"^\s*#{1,6}(?:\s|$)")
 SETEXT = re.compile(r"^\s*(?:=+|-+)\s*$")
+GROUP_GENERALIZATION = re.compile(
+    r"(?:很多|许多|不少|大多数|大部分|绝大多数)(?:的)?"
+    r"(?:开发者|工程师|程序员|同学|新手|初学者|团队|公司|企业|人)"
+    r"(?:都|往往|经常|总是|容易|第一次|一上来|写过|做过|踩过|觉得|以为)"
+)
+UNBACKED_EXAGGERATION = re.compile(
+    r"(?:性能|速度|效率|吞吐|召回)(?:提升|提高|暴涨|翻倍)(?:数倍|几倍|十倍|百倍)"
+    r"|(?:90%|95%|99%|绝大多数|绝大部分)(?:的)?(?:场景|情况|业务|请求|项目)(?:都|下)"
+    r"|成本极低|很容易(?:崩掉|翻车|挂掉|宕机)"
+)
+
+
+def full_prose_lines(lines, scanner):
+    """Yield (line_number, cleaned_text) across full document prose, skipping frontmatter/headings/code/quotes."""
+    frontmatter_end = 0
+    if lines and lines[0].strip() == "---":
+        frontmatter_end = next((i + 1 for i, line in enumerate(lines[1:], 1)
+                                if line.strip() in {"---", "..."}), 0)
+    for number, raw, kind, containers in scanner(lines, normalized=True):
+        if number <= frontmatter_end or kind != "text" or containers or not raw.strip():
+            continue
+        if HEADING.match(raw) or SETEXT.fullmatch(raw):
+            continue
+        clean = INLINE_CODE.sub("<code>", raw)
+        if clean.strip():
+            yield number, clean
 
 
 def unnegated(pattern, text):
@@ -84,4 +110,16 @@ def check_evidence_framing(lines, scanner):
                                  "核对条件是否足以支持结论，勿把可能表现写成必然，也不机械删除确定性表述"))
                 break
         previous += text + "\n"
+    for number, clean in full_prose_lines(lines, scanner):
+        if ATTRIBUTION.search(clean):
+            continue
+        for pattern in (GROUP_GENERALIZATION, UNBACKED_EXAGGERATION):
+            match = pattern.search(clean)
+            if match:
+                findings.append((
+                    "WARN", number, "证据边界",
+                    f"EVD103：出现无依据的群体泛化带入或无基准夸大（「{match.group(0)}」）；"
+                    "删去臆想或立靶子表述，直接陈述具体技术边界，或补充源码、实测与官方文档出处",
+                ))
+                break
     return findings

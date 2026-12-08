@@ -140,10 +140,6 @@ def load_config_with_dir(path_arg, doc_path: Path) -> tuple[dict, Path | None]:
     return {}, None
 
 
-def load_config(path_arg, doc_path: Path) -> dict:
-    return load_config_with_dir(path_arg, doc_path)[0]
-
-
 def strip_inline(line: str) -> str:
     return INLINE_CODE.sub("``", line)
 
@@ -1106,6 +1102,25 @@ def _check_ai_fluff_and_jargon(
     return findings
 
 
+def _make_cached_scanner(file_lines: list[str]):
+    """Cache markdown_lines() per file for normalized=False/True across all sub-checkers."""
+    cache: dict[bool, list] = {}
+
+    def cached_scanner(target_lines, *, normalized=False):
+        if target_lines is file_lines or (
+            isinstance(target_lines, list)
+            and len(target_lines) == len(file_lines)
+            and target_lines == file_lines
+        ):
+            key = bool(normalized)
+            if key not in cache:
+                cache[key] = list(markdown_lines(file_lines, normalized=key))
+            return iter(cache[key])
+        return markdown_lines(target_lines, normalized=normalized)
+
+    return cached_scanner
+
+
 def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = None,
                *, person_style: str | None = None, config_dir: Path | None = None,
                profile_out: list[str] | None = None) -> list[Finding]:
@@ -1114,6 +1129,7 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     raw = path.read_bytes()
     text = raw.decode("utf-8-sig", errors="replace")
     lines = text.splitlines()
+    scanner = _make_cached_scanner(lines)
     findings: list[Finding] = []
     rules = rules or load_rules()
     findings.extend(check_h1(lines))
@@ -1125,24 +1141,24 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(check_series_opening(path, lines))
     findings.extend(check_missing_runtime_screenshots(path, lines))
     findings.extend(check_fastapi_annotations(lines))
-    findings.extend(Finding(*item) for item in check_code_comments(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_frontend_practices(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_java_practices(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_sql_practices(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_python_practices(lines, markdown_lines, cfg))
-    findings.extend(Finding(*item) for item in check_code_complexity(lines, markdown_lines, cfg))
-    findings.extend(Finding(*item) for item in check_function_docstrings(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_evidence_framing(lines, markdown_lines))
-    findings.extend(Finding(*item) for item in check_burden_gates(text, markdown_lines, cfg, doc_path=path, config_dir=config_dir))
-    findings.extend(Finding(*item) for item in check_prose_readability(text, markdown_lines))
-    findings.extend(Finding(*item) for item in check_diagram_variety(path, text, markdown_lines))
-    doc_metrics, doc_findings = analyze_doc_complexity(text, markdown_lines, cfg)
+    findings.extend(Finding(*item) for item in check_code_comments(lines, scanner))
+    findings.extend(Finding(*item) for item in check_frontend_practices(lines, scanner))
+    findings.extend(Finding(*item) for item in check_java_practices(lines, scanner))
+    findings.extend(Finding(*item) for item in check_sql_practices(lines, scanner))
+    findings.extend(Finding(*item) for item in check_python_practices(lines, scanner, cfg))
+    findings.extend(Finding(*item) for item in check_code_complexity(lines, scanner, cfg))
+    findings.extend(Finding(*item) for item in check_function_docstrings(lines, scanner))
+    findings.extend(Finding(*item) for item in check_evidence_framing(lines, scanner))
+    findings.extend(Finding(*item) for item in check_burden_gates(text, scanner, cfg, doc_path=path, config_dir=config_dir))
+    findings.extend(Finding(*item) for item in check_prose_readability(text, scanner))
+    findings.extend(Finding(*item) for item in check_diagram_variety(path, text, scanner))
+    doc_metrics, doc_findings = analyze_doc_complexity(text, scanner, cfg)
     findings.extend(Finding(*item) for item in doc_findings)
     if profile_out is not None:
         profile_out.append(format_doc_profile(doc_metrics))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
-                    for c in analyze_reading(text, markdown_lines, cfg)["candidates"])
+                    for c in analyze_reading(text, scanner, cfg)["candidates"])
     for option in ("check_link_labels", "check_troubleshooting_identifiers"):
         if option in cfg and not isinstance(cfg[option], bool):
             findings.append(Finding("WARN", 0, "配置", f"{option} 必须是布尔值；该提示已忽略"))
@@ -1449,13 +1465,15 @@ def main() -> int:
                     p, cfg, args.space, rules,
                     person_style=args.person_style, config_dir=cfg_dir, profile_out=profile_lines,
                 )
-                text = p.read_bytes().decode("utf-8-sig", errors="replace")
-                document = document_report(p, text, markdown_lines, cfg)
-                documents.append(document)
-                texts[document["path"]] = normalized_source(text)
-                if not args.scan_only:
-                    findings.extend(Finding("ERROR", 0, "阅读交付闸门", error)
-                                    for error in review_errors(document, review, text))
+                is_pure_draft = args.scan_only and not args.reading_report and not args.minimal_report
+                if not is_pure_draft:
+                    text = p.read_bytes().decode("utf-8-sig", errors="replace")
+                    document = document_report(p, text, markdown_lines, cfg)
+                    documents.append(document)
+                    texts[document["path"]] = normalized_source(text)
+                    if not args.scan_only:
+                        findings.extend(Finding("ERROR", 0, "阅读交付闸门", error)
+                                        for error in review_errors(document, review, text))
             except OSError as exc:
                 findings = [Finding("ERROR", 0, "读取", f"无法读取文件：{exc}")]
             except ValueError as exc:

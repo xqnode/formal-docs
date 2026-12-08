@@ -66,6 +66,37 @@ class EvidenceFramingTests(unittest.TestCase):
     def test_checks_are_limited_to_opening_not_every_section(self):
         self.assertFalse(self.check("全文检索基于词项。\n\n向量检索比较向量。\n\n## 故障原文\n\n系统却返回错误结果。\n"))
 
+    def test_evd103_flags_full_doc_group_generalization_and_unbacked_exaggeration(self):
+        text = (
+            "## 背景\n\n基础检索实现简单。\n\n"
+            "## 常见问题\n\n很多开发者都写过基础 RAG Demo。\n\n"
+            "切到新索引后性能提升数倍，90% 的场景都能直接上线。\n"
+        )
+        findings = self.check(text)
+        self.assertEqual([(item.level, item.line) for item in findings], [("WARN", 7), ("WARN", 9)])
+        self.assertTrue(all("EVD103" in item.detail for item in findings))
+
+    def test_evd103_allows_objective_boundaries_attribution_and_code_quotes(self):
+        text = (
+            "基础向量检索在精确错误码场景下容易漏检。\n\n"
+            "据[年度报告](https://example.org/survey)，大多数团队都采用了混合检索。\n\n"
+            "> 很多开发者都写过基础 Demo。\n\n"
+            "```text\n很多开发者都写过基础 Demo，性能提升数倍。\n```\n"
+        )
+        self.assertFalse(self.check(text))
+
+    def test_ai_fluff_error_blocks_reader_mind_reading_and_strawman_bashing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "note.md"
+            path.write_text(
+                "你可能会想为什么不用图数据库。\n\n"
+                "市面上绝大多数教程都只会讲纯向量检索。\n\n"
+                "常规多范式架构通常组合多个存储引擎。\n",
+                encoding="utf-8",
+            )
+            errors = [item for item in check_file(path, {}, None, load_rules()) if item.level == "ERROR"]
+            self.assertEqual([item.line for item in errors], [1, 3])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@
 
 **改写红线（先守后改）**：
 - 保留原义、技术限定词、成立条件、否定与版本／环境边界；有定义或确定代码支持时，不机械弱化成「可能 / 未必」。
+- **写前证据锚定**：凡涉及规模上限、性能倍数、故障现象、群体习惯或方案对比，必须附行内依据（源码路径、实测数据、官方文档链接或显式「假设 / 构造」前提），不凭印象带入「很多开发者 / 传统做法」或脑补读者心理。
 - 保留「函数返回……」「脚本报 ERROR」等主体真实执行该动作的技术主语。
 - 局部修订边界与改后回读范围遵循[结构参考](structure-template.md#技术说明与局部修订)；下方示例均为**语境复核线索**，不凭命中字面机械必改。
 
@@ -35,6 +36,7 @@
 
 - **避伪接地气词与陈词混搭**：不用「攒规范 / 攒笔记」「压根」「齐活」「掀开核心面纱」等生硬口语或套话，改为「沉淀下来的规范 / 平时记的笔记」「根本」「凑齐 / 准备就绪」「看清背后的原理」。
 - **避后端压缩词，写清动作与结果**：面向新手教程少用未就近解释的后端缩写词（如「原子替换 / 落盘 / 透传 / 二次幂等 / 合并语义 / 图拓扑」），改写为具体动作与防护效果（如「先写临时文件再一次性替换，防中断留半截损坏 JSON」「写入本地文件」「原样返回」「重复执行不重复计费」「按字段合并旧值」「原有节点顺序」）。
+- **避高频 AI 修辞套娃**：同段不连用「这不是 A，这是 B」「根本原因不在 A，而在 B」式反转句，少用「破折号 + 三连排比痛点」与「这节课要讲的就是：为什么……」类设问教材腔；直接陈述具体现象与本节目标，保留原有因果与边界。
 
 ### 3. 逻辑表达与口径一致
 
@@ -56,73 +58,18 @@
 
 ## 可选跨模型独立顺句 SOP
 
-仅在用户明确要求或已授权将正文交给外部模型 CLI 做独立语感盲审时启用；默认首选 `opencode run -m opencode-go/kimi-k3.1-pro`（日常单节顺句不传 `--variant` 走默认或用 `--variant low`；选题/大纲/方案评审及超长旗舰终稿按需加 `--variant high`），`dsh --profile headless` 作备选。
-
-### 首选：`opencode run`（Windows 非交互避坑）
-
-- **参数语义**：`--pure` 关闭外部插件，`--dir <唯一空目录>` 避开当前项目目录及项目级 `AGENTS.md`（不承诺屏蔽全局规则；每次创建唯一空目录，避免复用残留文件目录）。
-- **3 条 Windows 必避坑点**：
-  1. **提示词放在 `-f <文件路径>` 之前**：`-f` 是数组参数，放前面会吞掉后续参数；
-  2. **非 TTY 且保持打开的 stdin 需提供 EOF**：无管道输入时用 `cmd /c "... < NUL"` 闭流，否则非交互进程会持续等待 stdin 到 EOF；
-  3. **勿向 `cmd /c` 传多行提示词，且 Python 直调须定位原生 `.exe`**：`cmd /c` 遇换行即截断；而 npm 安装的 OpenCode 在 PATH 中通常是 `opencode.cmd`，Python `subprocess.run(["opencode", ...])`（无 `shell=True`）会报 `WinError 2`，须指向定位到的原生 `opencode.exe` 绝对路径。
-
-```powershell
-# 单行提示词：新建唯一空目录并通过 cmd /c + < NUL 闭流（提示词必须在 -f 之前；方案评审或超长终稿可加 --variant high）
-$cleanDir = Join-Path $env:TEMP ("opencode-blind-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $cleanDir | Out-Null
-try {
-    cmd /c "opencode run -m opencode-go/kimi-k3.1-pro --pure --dir `"$cleanDir`" `"用纯读者视角审查附件中文表达与逻辑语感，保留「……」与加粗和代码，分A类必改和B类润色逐条输出，无问题写无此类问题`" -f `"D:\abs\path\note.md`" < NUL"
-} finally {
-    Remove-Item -Recurse -Force $cleanDir -ErrorAction SilentlyContinue
-}
-```
-
-```python
-# 多行模板：使用已定位的原生 opencode.exe 绝对路径 + 参数数组并关闭 stdin，避免 cmd /c 换行截断与 WinError 2
-import subprocess, tempfile
-opencode_exe = r"C:\path\to\native\opencode.exe"
-prompt_text = open(r"D:\abs\path\fluency-prompt.txt", encoding="utf-8").read()
-note_path = r"D:\abs\path\note.md"
-with tempfile.TemporaryDirectory(prefix="opencode-blind-") as clean_dir:
-    subprocess.run(
-        [opencode_exe, "run", "-m", "opencode-go/kimi-k3.1-pro",
-         "--pure", "--dir", clean_dir, prompt_text, "-f", note_path],
-        stdin=subprocess.DEVNULL, check=True,
-    )
-```
-
-### 备选：`dsh`（DeepSeek Harness）PowerShell 管道示例
-
-优先使用 PowerShell 7（默认 UTF-8 出站管道）；在 Windows PowerShell 5.1 下须显式设置并恢复 `$OutputEncoding`，否则中文经管道传出会乱码。只读审稿在工具层禁写时显式加 `--permission-mode read-only`：
-
-```powershell
-# <dsh-cmd> 替换为本机 dsh 可执行路径；新建唯一空目录，确保 UTF-8 管道输出
-$cleanDir = Join-Path $env:TEMP ("dsh-blind-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Path $cleanDir | Out-Null
-$promptText = Get-Content -Raw -Encoding utf8 "D:\abs\path\fluency-prompt.txt"
-$body = Get-Content -Raw -Encoding utf8 "D:\abs\path\note.md"
-$prevOutEnc = $OutputEncoding
-Push-Location $cleanDir
-try {
-    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-    ($promptText + "`n`n--- 待审正文 ---`n" + $body) | & "<dsh-cmd>" --profile headless --permission-mode read-only --approval-policy never -
-} finally {
-    $OutputEncoding = $prevOutEnc
-    Pop-Location
-    Remove-Item -Recurse -Force $cleanDir -ErrorAction SilentlyContinue
-}
-```
+仅在用户明确要求或已授权将正文交给外部模型或独立会话做语感盲审时启用；具体外部模型型号与 CLI 通道由宿主侧统一配置，本细则只约定隔离方式、Prompt 边界与主控裁决。
 
 ### 执行规范与主控裁决
 
-1. **每篇独立上下文**：不把多篇拼在同一次提示中合审；批量时可串行或限并发，避免配额冲突。
-2. **纯读者视角 + A/B 两级输出**：不向顺句模型塞整套 `formal-docs` 规则包袱，Prompt 不写「不要吹毛求疵」，并允许某栏无问题时写「无此类问题」。面向新手教程送 Kimi 顺句时，Prompt 人设应设为「刚学完语言基础、不熟悉后端黑话的新手读者」（而非「普通开发者」），并显式要求挑出未解释的后端压缩词展开成直白动作，同时保留代码标识符与技术边界。
+1. **每篇独立上下文**：单篇送审，不把多篇拼在同一次提示中合审；在独立空目录或零历史会话中执行，避免带入项目规则或写作历史。
+2. **纯读者视角 + A/B 两级输出**：不向顺句模型塞整套 `formal-docs` 规则包袱，Prompt 不写「不要吹毛求疵」，并允许某栏无问题时写「无此类问题」。面向新手教程时，Prompt 人设设为「刚学完语言基础、不熟悉后端黑话的新手读者」（而非「普通开发者」），显式要求挑出未解释的后端压缩词展开成直白动作，同时保留代码标识符与技术边界。
 3. **主控裁决与只读分支**：盲审意见须由主控按 `formal-docs` 逐条筛选，**与 Skill 冲突或误删技术限定词的建议一律不采纳**。明确只报告／未授权修改时停在主控核实后的 A/B 问题清单，不改原稿。
-4. **已授权改稿后机械复核**：回到技能目录（或用脚本绝对路径）运行 `python scripts/verify_doc.py <绝对路径> --draft`，修复机械 `ERROR`，并**人工审阅 `WARN` 输出与回读改句**（口播词如「来看 / 看一下 / 其实」仅报 `WARN` 不阻断退出码，且默认词表未收录「看看」，不可仅凭退出码 0 放行）。
+4. **已授权改稿后机械复核**：回到技能目录运行 `python scripts/verify_doc.py <绝对路径> --draft`（或 `scripts/review_preflight.py`），修复机械 `ERROR`，并**逐条审阅 `WARN` 输出与回读改句**（口播词如「来看 / 看一下 / 其实」仅报 `WARN` 不阻断退出码，且默认词表未收录「看看」，不可仅凭退出码 0 放行）。
 
 ### 可复用独立顺句 Prompt 模板
 
-`opencode run` 通过 `-f <单篇路径>` 挂载正文；`dsh` 按上方管道示例在模板后拼接单篇正文传入 stdin：
+将以下模板与单篇待审正文一起交给独立读者审模型或只读子代理：
 
 ```text
 请以资深中文技术文档编辑的身份，用纯读者视角只审阅单篇中文技术文档的表达自然度、逻辑语感与可读性，不要调用工具，不要改写整篇，只输出逐条审阅清单。
@@ -130,7 +77,7 @@ try {
 重点细审 4 个维度：
 1. 开头与衔接：是否有同义双起手、场景动作缺少真实动机、主语跳换、悬空指代或业务称呼前后不统一；
 2. 直译腔与用词：英文动词／短语直译、which 从句硬译成长括号、生硬伪接地气词或套话；
-3. 逻辑与口径：过度拟人写模型内心认知、易说反的成语概括、无依据绝对断言、时间跳脱、不对等比较、步骤数与行数口径前后冲突；
+3. 逻辑、口径与未锚定断言审计：过度拟人写模型内心认知、易说反的成语概括、无依据绝对断言、时间跳脱、不对等比较、步骤数与行数口径前后冲突；同时专项排查文本中所有未附行内出处（源码路径、实测数据、文档链接或显式「假设/构造」标签）的群体带入、读者心理脑补、立靶子拉踩与无基准性能/规模/故障断言（标为 A 类必改；已附明确行内锚点即放行，本审仅做文本未锚定审计，不冒充代码事实核查）；
 4. 搭配与断句：伪并列、相邻近义词撞车、短距同字绕口、量词与主谓动宾错配、括号举例语法层级混用、断句歧义与易混技术术语。
 
 格式与技术边界（必须遵守）：

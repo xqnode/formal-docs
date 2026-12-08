@@ -707,8 +707,8 @@ class BurdenHardGateTests(unittest.TestCase):
             (root / ".formal-docs.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(good.replace("# 标题\n\n", ""), encoding="utf-8")
-            from scripts.check_notes import load_config
-            legacy_findings = check_file(target, load_config(None, target), None, load_rules())
+            from scripts.check_notes import load_config_with_dir
+            legacy_findings = check_file(target, load_config_with_dir(None, target)[0], None, load_rules())
             self.assertFalse(any(f.level == "ERROR" for f in legacy_findings), [f.detail for f in legacy_findings])
 
             # Relative path traversal/dotdir must NOT match anchored notes/guide.md.

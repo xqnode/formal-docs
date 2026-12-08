@@ -76,7 +76,7 @@ python scripts/check_notes.py /absolute/path/note.md --scan-only --reading-repor
 python scripts/check_notes.py /absolute/path/note.md --reading-review /absolute/path/reading-review.json --minimal-review /absolute/path/minimal-review.json
 ```
 
-扫描只生成定位信息，不执行阅读和最小实现交付闸门；机械 ERROR 在扫描模式仍可导致非零。可一次传多个文件或目录。报告初始为待处理，填写规则分别见[阅读与开头复核](reading-burden.md)和[最小实现候选](minimal-implementation.md)。简单 README、索引和运行说明的简化边界也由阅读参考定义，不机械填写完整教程记录。
+扫描只生成定位信息，不执行阅读和最小实现交付闸门；机械 ERROR 在扫描模式仍可导致非零。可一次传多个文件或目录。报告初始为待处理，填写规则分别见[阅读与开头复核](review-reports.md#阅读与开头复核报告)和[最小实现候选](review-reports.md#最小实现候选报告)。简单 README、索引和运行说明的简化边界也由该文件定义，不机械填写完整教程记录。
 
 完整新手教程的教学检查独立执行，不能用 `check_notes.py` 替代；局部任务沿用上方范围规则。命令入口如下，报告字段只在需要填写时查[教学记录](teaching-report.md#教学记录与校验)：
 
@@ -90,7 +90,7 @@ python scripts/check_teaching.py /absolute/path/note.md --review /absolute/path/
 ## 规则定位
 
 - 文风、配置与扫描范围：[禁用词与配置](banned-phrases.md)。默认中性陈述，项目人称约定优先；配置不能关闭明确不可豁免的规则。
-- 长代码、段落、状态和数值候选、开头记录、防劝退硬闸门（RD201–RD205，含禁止 `<details>` 折叠标签）及段落与表格可读性提示（RD301–RD304）：[阅读负担](reading-burden.md)。RD101–RD104 仅提示复核，RD201–RD205 在草稿级和验收级均报机械 ERROR，RD301–RD304 报 WARN/INFO 不阻断 `--draft`。
+- 长代码、段落、状态和数值候选、开头记录、防劝退硬闸门（RD201–RD205，含禁止 `<details>` 折叠标签）及段落与表格可读性提示（RD301–RD307）：[阅读负担](reading-burden.md)。RD101–RD104 仅提示复核，RD201–RD205 在草稿级和验收级均报机械 ERROR，RD301–RD307 报 WARN/INFO 不阻断 `--draft`。
 - 函数用途 docstring、版本 API、路由说明、读写事务和业务错误分层：[Python 检查规则](python-gates.md)。
 - 实现代码的必要注释与 `COM201`–`COM203`（含结构化字段中文注释 `COM202` 与高分支 `if/except/finally` 漏注提示 `COM203`）：[代码呈现与注释](structure-template.md#代码呈现与注释闸门)。不能补一句无关注释来代替业务分支解释。
 - 正文与表格的 Markdown 渲染安全（禁止裸 `<br>`、表格行内反引号中的 `\|`、`text` 块内宽 ASCII 表 `FMT301`、shell 内嵌多行交互长脚本 `FMT303` 与代码块逐行 `# 「新增」` 刷屏 `FMT304`；宽终端输出提示 `FMT302` 与编号续篇首句 `OPN101`）：[呈现与来源](structure-template.md#呈现与来源)、[运行截图](course-notes.md#运行截图)。

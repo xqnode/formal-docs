@@ -341,9 +341,10 @@ class CodeComplexityTest(unittest.TestCase):
 
             # Parse git diff unified=0 hunk and verify changed line mapping.
             diff_text = f"+++ b/sample.py\n@@ -1,0 +1,3 @@\n"
-            parsed = code_complexity.parse_git_diff_changed_lines(diff_text, root)
-            self.assertEqual(parsed[py_file.resolve()], {1, 2, 3})
-            findings2, summary2 = code_complexity.check_python_file(py_file, changed_lines=parsed[py_file.resolve()])
+            added, dels = code_complexity.parse_git_diff_changes(diff_text, root)[py_file.resolve()]
+            parsed_lines = added | dels
+            self.assertEqual(parsed_lines, {1, 2, 3})
+            findings2, summary2 = code_complexity.check_python_file(py_file, changed_lines=parsed_lines)
             self.assertTrue(any(rule == "CX101" for _, _, rule, _ in findings2), findings2)
             self.assertEqual(summary2["functions"], 1)
 

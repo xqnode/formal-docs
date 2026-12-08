@@ -181,6 +181,113 @@ class DiagramVarietyTest(unittest.TestCase):
             self.assertIn(("INFO", "DIAG103"), summary)
             self.assertIn(("INFO", "DIAG104"), summary)
 
+    def test_diag105_catches_floating_and_piercing_arrows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_dir = root / "images"
+            img_dir.mkdir()
+            (img_dir / "11-bad-arrows.svg").write_text(
+                "<!-- diagram-type: arrow-check -->\n"
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 300'>\n"
+                "  <defs><marker id='arr' markerUnits='userSpaceOnUse' markerWidth='10' markerHeight='10' refX='7' refY='5' orient='auto'>"
+                "<path d='M0 1 L10 5 L0 9 Z'/></marker></defs>\n"
+                "  <rect x='40' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <rect x='260' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <rect x='480' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <line x1='200' y1='120' x2='249' y2='120' marker-end='url(#arr)'/>\n"
+                "  <line x1='420' y1='120' x2='483' y2='120' marker-end='url(#arr)'/>\n"
+                "</svg>\n",
+                encoding="utf-8",
+            )
+            (img_dir / "11-good-arrows.svg").write_text(
+                "<!-- diagram-type: arrow-good -->\n"
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 300'>\n"
+                "  <defs><marker id='arr' markerUnits='userSpaceOnUse' markerWidth='10' markerHeight='10' refX='7' refY='5' orient='auto'>"
+                "<path d='M0 1 L10 5 L0 9 Z'/></marker></defs>\n"
+                "  <rect x='40' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <rect x='260' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <line x1='200' y1='120' x2='256' y2='120' marker-end='url(#arr)'/>\n"
+                "</svg>\n",
+                encoding="utf-8",
+            )
+            (img_dir / "11-protrude-arrows.svg").write_text(
+                "<!-- diagram-type: arrow-protrude -->\n"
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 300'>\n"
+                "  <defs><marker id='arr' markerUnits='userSpaceOnUse' markerWidth='10' markerHeight='10' refX='10' refY='5' orient='auto'>"
+                "<path d='M0 1 L10 5 L0 9 Z'/></marker></defs>\n"
+                "  <rect x='40' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <rect x='260' y='80' width='160' height='80' stroke-width='2'/>\n"
+                "  <line x1='200' y1='120' x2='259' y2='120' marker-end='url(#arr)'/>\n"
+                "</svg>\n",
+                encoding="utf-8",
+            )
+            doc = root / "11. 箭头测试.md"
+            text = "## 1. 图\n\n![错](images/11-bad-arrows.svg)\n\n![对](images/11-good-arrows.svg)\n\n![外露](images/11-protrude-arrows.svg)\n"
+            doc.write_text(text, encoding="utf-8")
+            hits = [
+                (lvl, d) for lvl, _, _, d in diagram_variety.check_diagram_variety(doc, text, check_notes.markdown_lines)
+                if "DIAG105" in d
+            ]
+            self.assertEqual(len(hits), 3)
+            self.assertTrue(all(lvl == "ERROR" for lvl, _ in hits))
+            self.assertTrue(any("悬空" in d for _, d in hits))
+            self.assertTrue(any("穿入" in d for _, d in hits))
+            self.assertTrue(any("外露" in d for _, d in hits))
+
+    def test_diag106_mermaid_lr_error_td_warn_preamble_and_ignore(self):
+        with tempfile.TemporaryDirectory() as td:
+            doc = Path(td) / "02. 图布局.md"
+            text = (
+                "## 1. 超宽横向图（必报 ERROR）\n\n"
+                "```mermaid\n"
+                "---\ntitle: demo\n---\n"
+                "%%{init: {\n  'theme': 'base'\n}}%%\n"
+                "flowchart LR;\n"
+                "  subgraph S1 [分组]\n"
+                "    A[节点1] --> B[节点2]\n"
+                "  end\n"
+                "  B --> C[节点3] --> D[节点4] --> E[节点5]\n"
+                "  S1 --> E\n"
+                "```\n\n"
+                "## 2. 豁免块（降为 INFO）\n\n"
+                "<!-- formal-docs: mermaid-ignore rules=\"DIAG106\" reason=\"历史课节暂保留\" -->\n"
+                "```mermaid\n"
+                "graph LR\n"
+                "  N1 --> N2 --> N3 --> N4 --> N5\n"
+                "```\n\n"
+                "## 3. 纵向 9 节点（报 WARN）\n\n"
+                "```mermaid\n"
+                "flowchart TD\n"
+                "  A1 --> A2 --> A3 --> A4 --> A5 --> A6 --> A7 --> A8 --> A9\n"
+                "```\n\n"
+                "## 4. 合规 4 节点 LR 与 sequenceDiagram（零告警）\n\n"
+                "```mermaid\n"
+                "flowchart LR\n"
+                "  P1 --> P2 --> P3 --> P4\n"
+                "```\n\n"
+                "```mermaid\n"
+                "sequenceDiagram\n"
+                "  A->>B: m1\n"
+                "  B->>C: m2\n"
+                "  C->>D: m3\n"
+                "  D->>E: m4\n"
+                "  E->>F: m5\n"
+                "```\n"
+            )
+            doc.write_text(text, encoding="utf-8")
+            hits = [
+                (lvl, line, d)
+                for lvl, line, _, d in diagram_variety.check_diagram_variety(doc, text, check_notes.markdown_lines)
+                if "DIAG106" in d
+            ]
+            self.assertEqual([(lvl, line) for lvl, line, _ in hits], [
+                ("ERROR", 3),
+                ("INFO", 21),
+                ("WARN", 28),
+            ])
+            self.assertIn("5 个节点", hits[0][2])
+            self.assertIn("references/diagrams.md", hits[0][2])
+
 
 if __name__ == "__main__":
     unittest.main()

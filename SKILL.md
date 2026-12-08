@@ -19,12 +19,12 @@ metadata:
 - 新手先看懂要解决的问题、具体输入输出及数据交接，再理解设计；本节新出现的非常规写法、库参数与设计差异须就近点明，不以术语定义、代码跑通或报告齐全代替讲解。
 - 保留当前必要实现及权限、数据完整性保护；不为假想或未来需求增加机制、防御或默认值兜底，不为表面整洁拆出无独立职责的单次调用辅助函数或中间层，不凭「最佳实践」擅改既定方案。
 - 名称与强调统一用「……」，代码增量标记也用「新增」；保留语法引号和原样引用。正文最高H2，章节间不加无关横线。案例首述区分真实、引用、构造与推演，不泄漏敏感信息。
-- 指代数据库表主键的值及引用该主键的外键值时，用「评价 ID」「商品 ID」等写法，正文、图解、示例注释和输出用语一致。保留订单号、商品编码、序号等业务用语及实际界面标签。
+- 指代数据库表主键的值及引用该主键的外键值时，统一用「`<业务对象> ID`」写法（如「用户 ID」「商品 ID」），正文、图解、示例注释和输出用语一致。保留订单号、商品编码、序号等业务用语及实际界面标签。
 
 ## 先选任务入口
 
 按两阶段推进，避免写作与填表互相干扰：
-- **阶段一（内容与代码态）**：只读下方匹配任务与技术栈的小节，专心完成内容判断、写作/修订与示例核对；**此阶段不加载报告格式文档**（如 `teaching-report.md`、`reading-burden.md` 及 `validation.md` 的字段细则）。
+- **阶段一（内容与代码态）**：只读下方匹配任务与技术栈的小节，专心完成内容判断、写作/修订与示例核对；**此阶段不加载报告格式文档**（如 `teaching-report.md`、`review-reports.md` 及 `validation.md` 的字段细则）。
 - **阶段二（验证与交付态）**：正文与代码定稿后，再读[检查与交付](references/validation.md)运行检查器并按需填写报告；若暴露实质问题再回改正文。
 
 新写、续写或整篇审查须覆盖对应任务的全部适用判断。用户要求「通读全文」或检查全文是否自然、好懂时，执行[通读与可读性复核](references/structure-template.md#通读与可读性复核)，再按任务加载下表的其他适用内容。
@@ -35,8 +35,8 @@ metadata:
 | 开头与学习目的 | [开头入口](references/structure-template.md#开头的读者入口)及[教学推导](references/beginner-reasoning.md#固定复核流程灵活组织正文)；系列课及试读追加[课程开头与试读](references/course-notes.md#课程开头与试读) |
 | 局部改名 | [命名与字段解释](references/beginner-reasoning.md#命名与字段解释)，核对受影响引用、契约与必要回归 |
 | 代码审查或实现精简 | [代码审查入口](references/code-review.md)，先判断需求、职责与行为，再查对应技术细则 |
-| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)、[操作与运行](references/course-notes.md#操作与运行)与[运行截图](references/course-notes.md#运行截图)，系列追加[课节分配](references/course-balance.md)的设计判断。整篇审查涉及实现代码时，同时走代码审查入口 |
-| 独立审核或甜点审改 | 在已授权范围加载[复审流程](references/review-loop.md)与[四大板块审核总清单](references/review-loop.md#四大板块审核总清单统一入口)；普通任务不自动派代理，专项不扩成全篇闭环 |
+| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)与[中文顺句](references/chinese-fluency.md#人工自查清单)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)、[操作与运行](references/course-notes.md#操作与运行)与[运行截图](references/course-notes.md#运行截图)，系列追加[课节分配](references/course-balance.md)。拟定课程大纲或任何新写／整篇重构课节的落稿与配图方案（含单节）后、交付用户拍板前，默认先按[方案反方挑刺盲审](references/course-balance.md#方案交付前的反方挑刺盲审)派 1 个零上下文只读子代理挑硬伤，主控裁决修订后再呈交拍板；新写完整课节或长文跑完 `--draft` 后，默认派 1 个零上下文只读子代理按 `chinese-fluency.md` 做轻量顺句盲审，主控裁决修订并重跑 `--draft` 后再交付；整篇审查涉及实现代码时，同时走代码审查入口 |
+| 独立复审 | 在已授权范围加载[复审流程](references/review-loop.md)与[四大板块审核总清单](references/review-loop.md#四大板块审核总清单统一入口)（AGY 整篇独立复审优先走 `workflows/review_doc.py` 硬流水线）；局部任务不自动派全套复审代理，专项不扩成全篇闭环 |
 | 去 AI 味、顺句或中文自然表达 | 按[人工自查清单](references/chinese-fluency.md#人工自查清单)核对（局部只查受影响段落）；仅在用户要求或已授权时加载[可选跨模型 SOP](references/chinese-fluency.md#可选跨模型独立顺句-sop)，已授权修改后重跑 `--draft` |
 
 按锚点读取相关小节，遇到同级或上级标题时结束。判断所需的上下文可向前后扩展。多个入口指向同一规则时合并读取，适用判断仍须覆盖。
@@ -49,7 +49,7 @@ metadata:
 | Java／前端（React·Vue）／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
 | 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断，也不超出当前任务与课节范围强加非必要机制 |
-| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；按[图型制作](references/diagrams.md#图型与制作)判断是否需要 `technical-diagrams` 技能，并按[渲染交付](references/diagrams.md#渲染与交付)核对 |
+| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；简单流程内联 Mermaid 须满足 `DIAG106`（横向 ≤ 4 节点、纵向 ≤ 8 节点），架构/ER/多步流水线/状态机等复杂图在支持多模态看图的宿主优先派 1 个独立制图子代理按[图型制作](references/diagrams.md#图型与制作)与[渲染交付](references/diagrams.md#渲染与交付)出定制 SVG/WebP 并看图目检 |
 | 界面展示与运行截图 | 读[运行截图](references/course-notes.md#运行截图)；本地环境可达时由代理直接截高分图并目检归档，不在正文留 `<!-- 待截图 -->` 占位 |
 
 ## 验证与交付

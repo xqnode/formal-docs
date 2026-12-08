@@ -39,10 +39,6 @@
 - 已有项目需要手动激活时，Windows PowerShell 用 `.\.venv\Scripts\Activate.ps1`，macOS 或 Linux 用 `source .venv/bin/activate`。激活失败时可直接使用虚拟环境内的解释器路径。
 - 提供有助于当前知识点的代码技巧时，解释用途与必要限制。实际命令、依赖声明、选中的环境和安装目标保持一致。
 
-### 命令简写与惯用写法
-
-通用代码、HTTP参数和环境命令已按上方三个小节分开；只读当前任务涉及部分。保留此标题供原引用定位。
-
 ### 分层文件命名与统一响应
 
 涉及 FastAPI Web CRUD 分层命名、请求/响应模型命名及统一 `Response` / `BusinessError` 异常体系时，按需读取 [Python Web API 约定](python-web-api.md)；普通脚本、Agent 编排或单点示例不加载。

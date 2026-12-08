@@ -8,7 +8,7 @@ from pathlib import Path
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL_ROOT))
 
-from scripts.check_notes import check_file, load_config, load_rules
+from scripts.check_notes import check_file, load_config_with_dir, load_rules
 
 
 class CheckNotesTests(unittest.TestCase):
@@ -92,14 +92,14 @@ class CheckNotesTests(unittest.TestCase):
         config = self.root / ".formal-docs.json"
         config.write_text(json.dumps({"banned": ["PRIVATE_TERM"]}), encoding="utf-8")
         note = self.write_note("## 1. 标题\nPRIVATE_TERM\n", "docs/note.md")
-        cfg = load_config(None, note)
+        cfg, _ = load_config_with_dir(None, note)
         findings = check_file(note, cfg, None, self.rules)
         self.assertIn("项目禁用词", [item.kind for item in findings])
 
     def test_explicit_missing_config_fails_loudly(self):
         note = self.write_note("## 1. 标题\n")
         with self.assertRaises(FileNotFoundError):
-            load_config(self.root / "missing.json", note)
+            load_config_with_dir(self.root / "missing.json", note)
 
     def test_space_check_uses_config_and_cli_can_override(self):
         note = self.write_note("## 1. 标题\n中文API缺少空格。\n")

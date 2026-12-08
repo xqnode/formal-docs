@@ -593,19 +593,6 @@ def parse_git_diff_changes(
     return changed
 
 
-def parse_git_diff_changed_lines(
-    diff_text: str,
-    repo_root: Path,
-    *,
-    require_on_disk: bool = True,
-) -> dict[Path, set[int]]:
-    """Compatibility helper returning union of added/modified lines and deletion anchors per `.py` file."""
-    return {
-        p: added | dels
-        for p, (added, dels) in parse_git_diff_changes(diff_text, repo_root, require_on_disk=require_on_disk).items()
-    }
-
-
 def collect_git_diff_lines(
     repo_root: Path,
     rev_range: str,

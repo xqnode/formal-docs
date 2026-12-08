@@ -22,10 +22,16 @@ DIAGRAM_DENSITY_IGNORE_RE = re.compile(
     re.I,
 )
 DIAGRAM_IGNORE_ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*"([^"]*)"')
-DENSITY_RULES = frozenset({"DIAG103", "DIAG104"})
+DENSITY_RULES = frozenset({"DIAG103", "DIAG104", "DIAG105"})
 SVG_CHARS_WARN = 550
 SVG_CHARS_ERROR = 750
 SVG_CARD_MAX_LINES = 3
+SVG_ARROW_MAX_GAP = 3.0
+SVG_ARROW_MAX_OVERLAP = 2.5
+SVG_ARROW_SCAN_MAX_DIST = 24.0
+CSS_CLASS_MARKER_RE = re.compile(r"\.([A-Za-z0-9_-]+)\s*\{[^}]*marker-end\s*:\s*url\(\s*#([A-Za-z0-9_-]+)\s*\)", re.S)
+URL_REF_RE = re.compile(r"url\(\s*#([A-Za-z0-9_-]+)\s*\)")
+PATH_TOKEN_RE = re.compile(r"[MLHVmlhv]|-?\d+(?:\.\d+)?")
 LESSON_NUMBER_RE = re.compile(r"^0*(\d+)(?:[.\-_、\s]|$)")
 RASTER_WITH_SVG_SOURCE = frozenset({".webp", ".png", ".jpg", ".jpeg"})
 EXTERNAL_SCHEME_RE = re.compile(r"^(?:https?:|data:|mailto:|//)", re.I)
@@ -305,8 +311,229 @@ def analyze_svg_density(svg_path: Path) -> dict | None:
         "parse_error": False,
         "chars": total_chars,
         "dense_cards": dense_cards,
+        "arrow_issues": _check_svg_arrow_endpoints(root, vb_w, vb_h),
         "ignores": ignores,
     }
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+_TRANSLATE_RE = re.compile(r"translate\(\s*(-?\d+(?:\.\d+)?)(?:[\s,]+(-?\d+(?:\.\d+)?))?\s*\)")
+
+
+def _parse_translate(raw: str | None) -> tuple[float, float]:
+    dx = dy = 0.0
+    if not raw:
+        return dx, dy
+    for m in _TRANSLATE_RE.finditer(raw):
+        dx += float(m.group(1))
+        if m.group(2) is not None:
+            dy += float(m.group(2))
+    return dx, dy
+
+
+def _parse_marker_overhangs(root: ET.Element) -> dict[str, tuple[float, bool]]:
+    """Return {marker_id: (tip_overhang_px, refx_too_close_to_tip)} along forward tangent."""
+    overhangs: dict[str, tuple[float, bool]] = {}
+    for elem in root.iter():
+        if _local_name(elem.tag) != "marker":
+            continue
+        mid = elem.attrib.get("id")
+        if not mid:
+            continue
+        ref_x = _float_attr(elem, "refX", 0.0) or 0.0
+        max_x: float | None = None
+        for child in elem.iter():
+            ctag = _local_name(child.tag)
+            if ctag == "path":
+                nums = [float(m) for m in NUM_RE.findall(child.attrib.get("d", ""))]
+                xs = nums[0::2]
+                if xs:
+                    max_x = max(xs) if max_x is None else max(max_x, max(xs))
+            elif ctag == "polygon":
+                nums = [float(m) for m in NUM_RE.findall(child.attrib.get("points", ""))]
+                xs = nums[0::2]
+                if xs:
+                    max_x = max(xs) if max_x is None else max(max_x, max(xs))
+        if max_x is None:
+            max_x = _float_attr(elem, "markerWidth", ref_x) or ref_x
+        units = (elem.attrib.get("markerUnits") or "strokeWidth").strip()
+        # refX 离尖端不足 1.5px 时，粗线条（尤其 round 线帽）会顶穿三角形尖端外露。
+        tip_clearance = max_x - ref_x
+        if units == "userSpaceOnUse":
+            overhangs[mid] = (max(0.0, tip_clearance), tip_clearance < 1.5)
+        else:
+            overhangs[mid] = (max(0.0, tip_clearance * 0.25), tip_clearance < 1.5)
+    return overhangs
+
+
+def _parse_class_markers(root: ET.Element) -> dict[str, str]:
+    """Extract {.class -> marker_id} from inline <style> blocks."""
+    mapping: dict[str, str] = {}
+    for elem in root.iter():
+        if _local_name(elem.tag) == "style" and elem.text:
+            for cls_name, marker_id in CSS_CLASS_MARKER_RE.findall(elem.text):
+                mapping[cls_name] = marker_id
+    return mapping
+
+
+def _last_segment_from_path(d: str) -> tuple[float, float, float, float] | None:
+    """Return (prev_x, prev_y, end_x, end_y) for the last straight segment of an SVG path."""
+    tokens = PATH_TOKEN_RE.findall(d)
+    if not tokens:
+        return None
+    idx = 0
+    cmd = ""
+    cx = cy = 0.0
+    prev_x = prev_y = 0.0
+    has_seg = False
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in "MLHVmlhv":
+            cmd = tok
+            idx += 1
+            continue
+        if cmd in ("M", "L", "m", "l") and idx + 1 < len(tokens):
+            nx, ny = float(tokens[idx]), float(tokens[idx + 1])
+            idx += 2
+            if cmd in ("m", "l"):
+                nx += cx
+                ny += cy
+            if cmd in ("L", "l"):
+                prev_x, prev_y, has_seg = cx, cy, True
+            cx, cy = nx, ny
+            if cmd == "M":
+                cmd = "L"
+            elif cmd == "m":
+                cmd = "l"
+        elif cmd in ("H", "h"):
+            nx = float(tokens[idx])
+            idx += 1
+            if cmd == "h":
+                nx += cx
+            prev_x, prev_y, has_seg = cx, cy, True
+            cx = nx
+        elif cmd in ("V", "v"):
+            ny = float(tokens[idx])
+            idx += 1
+            if cmd == "v":
+                ny += cy
+            prev_x, prev_y, has_seg = cx, cy, True
+            cy = ny
+        else:
+            return None
+    if not has_seg or (prev_x == cx and prev_y == cy):
+        return None
+    return prev_x, prev_y, cx, cy
+
+
+def _check_svg_arrow_endpoints(
+    root: ET.Element, vb_w: float, vb_h: float
+) -> list[tuple[str, float, float, float]]:
+    """Detect orthogonal arrows whose marker tip either floats >3px short of or pierces >2.5px into a target rect."""
+    overhangs = _parse_marker_overhangs(root)
+    class_markers = _parse_class_markers(root)
+    rects: list[tuple[float, float, float, float, float]] = []
+    arrows: list[tuple[float, float, float, float, float]] = []
+
+    def walk(elem: ET.Element, ox: float, oy: float) -> None:
+        dx, dy = _parse_translate(elem.attrib.get("transform"))
+        nx, ny = ox + dx, oy + dy
+        tag = _local_name(elem.tag)
+        if tag == "rect":
+            rx = _float_attr(elem, "x", 0.0) or 0.0
+            ry = _float_attr(elem, "y", 0.0) or 0.0
+            rw = _float_attr(elem, "width", 0.0) or 0.0
+            rh = _float_attr(elem, "height", 0.0) or 0.0
+            sw = _float_attr(elem, "stroke-width", 1.5) or 0.0
+            # Exclude full-canvas background rects; keep cards, banners, and group frames.
+            if rw >= 60 and rh >= 32 and not (rw >= vb_w * 0.98 and rh >= vb_h * 0.98):
+                rects.append((nx + rx, ny + ry, rw, rh, sw))
+        elif tag in ("line", "path"):
+            marker_id = None
+            raw_me = elem.attrib.get("marker-end", "")
+            if raw_me:
+                m = URL_REF_RE.search(raw_me)
+                if m:
+                    marker_id = m.group(1)
+            if marker_id is None:
+                for cls in elem.attrib.get("class", "").split():
+                    if cls in class_markers:
+                        marker_id = class_markers[cls]
+                        break
+            if marker_id is not None:
+                seg = None
+                if tag == "line":
+                    x1 = _float_attr(elem, "x1")
+                    y1 = _float_attr(elem, "y1")
+                    x2 = _float_attr(elem, "x2")
+                    y2 = _float_attr(elem, "y2")
+                    if None not in (x1, y1, x2, y2):
+                        seg = (nx + x1, ny + y1, nx + x2, ny + y2)
+                else:
+                    raw = _last_segment_from_path(elem.attrib.get("d", ""))
+                    if raw is not None:
+                        seg = (nx + raw[0], ny + raw[1], nx + raw[2], ny + raw[3])
+                if seg is not None:
+                    overhang, too_close = overhangs.get(marker_id, (0.0, False))
+                    arrows.append((*seg, overhang, too_close))
+        for child in elem:
+            walk(child, nx, ny)
+
+    walk(root, 0.0, 0.0)
+    issues: list[tuple[str, float, float, float]] = []
+    for p1x, p1y, p2x, p2y, overhang, too_close in arrows:
+        vx, vy = p2x - p1x, p2y - p1y
+        length = (vx * vx + vy * vy) ** 0.5
+        if length < 1.0:
+            continue
+        ux, uy = vx / length, vy / length
+        tip_x, tip_y = p2x + ux * overhang, p2y + uy * overhang
+        if too_close:
+            issues.append(("protrude", tip_x, tip_y, overhang))
+            continue
+        best_gap: float | None = None
+        if abs(ux) >= 0.95:
+            # Horizontal arrow: check nearest vertical border aligned with tip_y.
+            for rx, ry, rw, rh, sw in rects:
+                if not (ry <= tip_y <= ry + rh):
+                    continue
+                if ux > 0 and rx >= p1x - 1.0:
+                    edge = rx - sw / 2.0
+                    gap = edge - tip_x
+                elif ux < 0 and (rx + rw) <= p1x + 1.0:
+                    edge = rx + rw + sw / 2.0
+                    gap = tip_x - edge
+                else:
+                    continue
+                if -12.0 <= gap <= SVG_ARROW_SCAN_MAX_DIST:
+                    if best_gap is None or abs(gap) < abs(best_gap):
+                        best_gap = gap
+        elif abs(uy) >= 0.95:
+            # Vertical arrow: check nearest horizontal border aligned with tip_x.
+            for rx, ry, rw, rh, sw in rects:
+                if not (rx <= tip_x <= rx + rw):
+                    continue
+                if uy > 0 and ry >= p1y - 1.0:
+                    edge = ry - sw / 2.0
+                    gap = edge - tip_y
+                elif uy < 0 and (ry + rh) <= p1y + 1.0:
+                    edge = ry + rh + sw / 2.0
+                    gap = tip_y - edge
+                else:
+                    continue
+                if -12.0 <= gap <= SVG_ARROW_SCAN_MAX_DIST:
+                    if best_gap is None or abs(gap) < abs(best_gap):
+                        best_gap = gap
+        if best_gap is None:
+            continue
+        if best_gap > SVG_ARROW_MAX_GAP:
+            issues.append(("gap", tip_x, tip_y, best_gap))
+        elif best_gap < -SVG_ARROW_MAX_OVERLAP:
+            issues.append(("overlap", tip_x, tip_y, -best_gap))
+    return issues
 
 
 def check_svg_density(line_no: int, svg_path: Path) -> list[tuple[str, int, str, str]]:
@@ -341,18 +568,196 @@ def check_svg_density(line_no: int, svg_path: Path) -> list[tuple[str, int, str,
             findings.append(("INFO", line_no, "图解密度", f"DIAG104 仅此图豁免（{ignores['DIAG104']}）；{detail}"))
         else:
             findings.append(("WARN", line_no, "图解密度", detail))
+
+    for kind, tip_x, tip_y, dist in info.get("arrow_issues", []):
+        if kind == "protrude":
+            detail = (
+                f"DIAG105 自绘 SVG {svg_path.name} 箭头 ({tip_x:.0f},{tip_y:.0f}) 的 marker refX 距尖端仅 {dist:.1f}px（< 1.5px），"
+                "会导致粗线条/圆帽顶穿箭头尖端外露；请将 refX 缩回三角形内部（如 refX=7 对应尖端 10），并用 butt 线帽配合终点回退 3px"
+            )
+        elif kind == "gap":
+            detail = (
+                f"DIAG105 自绘 SVG {svg_path.name} 箭头尖端 ({tip_x:.0f},{tip_y:.0f}) 悬空距目标边框 {dist:.1f}px"
+                f"（上限 {SVG_ARROW_MAX_GAP:.0f}px）；请按 marker 前伸量（尖端 - refX）让尖端紧贴目标框外沿"
+            )
+        else:
+            detail = (
+                f"DIAG105 自绘 SVG {svg_path.name} 箭头尖端 ({tip_x:.0f},{tip_y:.0f}) 穿入目标卡片内部 {dist:.1f}px"
+                f"（上限 {SVG_ARROW_MAX_OVERLAP:.1f}px）；请将路径终点回退至目标框外沿"
+            )
+        if "DIAG105" in ignores:
+            findings.append(("INFO", line_no, "图解几何", f"DIAG105 仅此图豁免（{ignores['DIAG105']}）；{detail}"))
+        else:
+            findings.append(("ERROR", line_no, "图解几何", detail))
+    return findings
+
+
+MERMAID_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*mermaid\b", re.I)
+MERMAID_IGNORE_RE = re.compile(
+    r"<!--\s*formal-docs:\s*mermaid-ignore\b([^>]*)-->", re.I
+)
+MERMAID_HEADER_RE = re.compile(r"^\s*(?:flowchart|graph)\s+(LR|RL|TD|TB|BT)\b\s*;?", re.I)
+MERMAID_DIR_RE = re.compile(r"^\s*direction\s+(LR|RL)\b", re.I)
+MERMAID_SUBGRAPH_RE = re.compile(r"^\s*subgraph\s+([A-Za-z_][\w-]*)\b", re.I)
+MERMAID_SKIP_STMT_RE = re.compile(
+    r"^\s*(?:end|style|classDef|class|linkStyle|click|direction|subgraph)\b", re.I
+)
+MERMAID_EDGE_SPLIT_RE = re.compile(
+    r"\s*(?:<-->|<==>|<-.->|-->|==>|-\.->|---|===|-\.-|--[^-\n]+-->|==[^=\n]+==>|-\.[^.\n]+\.->)\s*(?:\|[^|]*\|\s*)?"
+)
+MERMAID_NODE_ID_RE = re.compile(r"^([A-Za-z_][\w-]*)(?:\s*(?:\[|\(|\{|\[\[|\(\(|\{\{|\(\[|>))?")
+MERMAID_LR_ERROR_NODES = 5
+MERMAID_MAX_WARN_NODES = 9
+
+
+def _parse_mermaid_ignore(lines: list[str], fence_idx: int) -> dict[str, str]:
+    """Read optional <!-- formal-docs: mermaid-ignore rules=\"DIAG106\" reason=\"...\" --> above a fence."""
+    for back in (1, 2):
+        idx = fence_idx - back
+        if idx < 0:
+            break
+        raw = lines[idx].strip()
+        if not raw:
+            continue
+        m = MERMAID_IGNORE_RE.search(raw)
+        if not m:
+            break
+        attrs = m.group(1)
+        rules_m = re.search(r'rules\s*=\s*"([^"]+)"', attrs)
+        reason_m = re.search(r'reason\s*=\s*"([^"]+)"', attrs)
+        if not rules_m or not reason_m or not reason_m.group(1).strip():
+            break
+        reason = reason_m.group(1).strip()
+        return {r.strip().upper(): reason for r in rules_m.group(1).split(",") if r.strip()}
+    return {}
+
+
+def _strip_mermaid_preamble(body_lines: list[str]) -> list[str]:
+    """Strip leading YAML frontmatter (---...---), multi-line %%{...}%% directives, and %% comments."""
+    cleaned: list[str] = []
+    i = 0
+    n = len(body_lines)
+    while i < n and not body_lines[i].strip():
+        i += 1
+    if i < n and body_lines[i].strip() == "---":
+        i += 1
+        while i < n and body_lines[i].strip() != "---":
+            i += 1
+        if i < n:
+            i += 1
+    in_directive = False
+    while i < n:
+        raw = body_lines[i]
+        s = raw.strip()
+        i += 1
+        if in_directive:
+            if "}%%" in s:
+                in_directive = False
+            continue
+        if s.startswith("%%{"):
+            if "}%%" not in s:
+                in_directive = True
+            continue
+        if not s or s.startswith("%%"):
+            continue
+        cleaned.append(raw)
+    return cleaned
+
+
+def check_mermaid_layout(text: str) -> list[tuple[str, int, str, str]]:
+    """DIAG106: guard against unreadable wide horizontal (LR/RL) or overcrowded flowchart Mermaid blocks."""
+    lines = text.splitlines()
+    findings: list[tuple[str, int, str, str]] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        m = MERMAID_FENCE_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        fence_char = m.group(1)[0]
+        fence_len = len(m.group(1))
+        fence_line_no = i + 1
+        ignores = _parse_mermaid_ignore(lines, i)
+        i += 1
+        body: list[str] = []
+        close_re = re.compile(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$")
+        while i < n and not close_re.match(lines[i]):
+            body.append(lines[i])
+            i += 1
+        if i < n:
+            i += 1
+
+        stmts = _strip_mermaid_preamble(body)
+        if not stmts:
+            continue
+        hdr = MERMAID_HEADER_RE.match(stmts[0])
+        if not hdr:
+            continue
+        direction = hdr.group(1).upper()
+        is_horizontal = direction in {"LR", "RL"}
+        subgraph_ids: set[str] = set()
+        nodes: set[str] = set()
+        for raw in stmts[1:]:
+            if MERMAID_DIR_RE.match(raw):
+                is_horizontal = True
+                continue
+            sg = MERMAID_SUBGRAPH_RE.match(raw)
+            if sg:
+                subgraph_ids.add(sg.group(1))
+                continue
+            if MERMAID_SKIP_STMT_RE.match(raw):
+                continue
+            # Split statements on ; outside quotes, then split edges and collect node IDs.
+            for part in raw.split(";"):
+                part = part.strip()
+                if not part or MERMAID_SKIP_STMT_RE.match(part):
+                    continue
+                segments = MERMAID_EDGE_SPLIT_RE.split(part)
+                for seg in segments:
+                    seg = seg.strip()
+                    if not seg:
+                        continue
+                    for sub in seg.split("&"):
+                        nm = MERMAID_NODE_ID_RE.match(sub.strip())
+                        if nm:
+                            nid = nm.group(1)
+                            if nid.lower() not in {"end", "subgraph", "direction", "style", "classdef", "class"}:
+                                nodes.add(nid)
+        nodes -= subgraph_ids
+        count = len(nodes)
+
+        if is_horizontal and count >= MERMAID_LR_ERROR_NODES:
+            detail = (
+                f"DIAG106 横向 Mermaid（{direction}）包含 {count} 个节点（上限 {MERMAID_LR_ERROR_NODES - 1}），"
+                "渲染易被压成细长条；请先读取 references/diagrams.md，改为纵向分组、拆图，"
+                "或派独立制图子代理输出定制 SVG/WebP 并目检"
+            )
+            if "DIAG106" in ignores:
+                findings.append(("INFO", fence_line_no, "图解布局", f"DIAG106 仅此图豁免（{ignores['DIAG106']}）；{detail}"))
+            else:
+                findings.append(("ERROR", fence_line_no, "图解布局", detail))
+        elif count >= MERMAID_MAX_WARN_NODES:
+            detail = (
+                f"DIAG106 流程图 Mermaid 包含 {count} 个节点（建议 ≤ {MERMAID_MAX_WARN_NODES - 1}），"
+                "信息偏密；请先读取 references/diagrams.md 评估拆图或派独立制图子代理升级为定制 SVG/WebP"
+            )
+            if "DIAG106" in ignores:
+                findings.append(("INFO", fence_line_no, "图解布局", f"DIAG106 仅此图豁免（{ignores['DIAG106']}）；{detail}"))
+            else:
+                findings.append(("WARN", fence_line_no, "图解布局", detail))
     return findings
 
 
 def check_diagram_variety(doc_path: Path, text: str, scanner) -> list[tuple[str, int, str, str]]:
-    """Return DIAG101-DIAG102 variety and DIAG103-DIAG104 density findings for editable SVGs."""
+    """Return DIAG106 Mermaid layout findings plus DIAG101-DIAG105 findings for editable SVGs."""
+    findings: list[tuple[str, int, str, str]] = check_mermaid_layout(text)
     if not doc_path.parent.exists():
-        return []
+        return findings
     current_svgs = _referenced_svgs(doc_path, text, scanner)
     if not current_svgs:
-        return []
+        return findings
 
-    findings: list[tuple[str, int, str, str]] = []
     prev_doc = _find_previous_lesson(doc_path)
     prev_types: dict[str, list[str]] = {}
     if prev_doc is not None:

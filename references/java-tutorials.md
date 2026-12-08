@@ -44,7 +44,7 @@
 ## 统一响应与异常
 
 - 仅在项目已采用统一响应、或本篇目标就是设计统一契约时适用；不把所有Spring单点演示都包装成自定义结果。外层集中定义、复用工厂方法，不在每个Controller手工拼Map或新建一套格式。
-- 沿用已定命名。当前活动课为Response.success()/Response.error()及code/msg/data，成功码200；这些是项目约定，不因参考项目使用R.ok/fail或Python课使用message而更改。分页放入既定业务结构，不重复包装两层结果。
+- 沿用项目已定命名（例如 `Response.success()/Response.error()` 及 `code/msg/data`，成功码 200），不因其他参考项目使用 `R.ok/fail` 或 `message` 而擅自更改。分页放入既定业务结构，不重复包装两层结果。
 - 必须区分正文业务码与真实HTTP状态。Response.error本身不能设置HTTP404；由ResponseEntity、ResponseStatus或已有异常处理机制完成HTTP状态和必要响应头。不能在本课用HTTP200包装明确的404/500错误。[Spring ResponseEntity说明](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html)
 - 接入全局异常机制后，业务层用项目已定业务异常表达失败，由处理器统一转换；不在每个Controller重复try/catch，不用catch后返回null或成功对象掩盖错误。保留服务端日志，客户端不暴露SQL、堆栈或原始内部异常；按当前功能核对参数、业务与未知异常。
 - 尚未教全局异常时，允许最小Controller用显式分支返回查空404，不把Python的HTTPException/BusinessError规范原样套给Spring。全局异常应在实际需要并已确认的课节引入。
@@ -63,7 +63,7 @@
 | 编号 | 级别 | 识别与处理 |
 | --- | --- | --- |
 | JAVA201 | WARN | 常见Autowired/Resource字段注入；按官方推荐优先构造器，既有项目或可选依赖按实际说明，不判为语法错误 |
-| JAVA202 | ERROR | 将Response.error(400—599,...)直接装入ResponseEntity.ok(...)或ok().body(...)，与本课真实错误HTTP状态约定冲突 |
+| JAVA202 | ERROR | 将Response.error(400—599,...)直接装入ResponseEntity.ok(...)或ok().body(...)，与真实错误HTTP状态约定冲突 |
 | JAVA203 | WARN | 直接return Response.error(...)；人工核对ResponseStatus、已有响应对象或其他设置状态的机制，不能单凭正文码断言HTTP状态 |
 
 机械规则只识别常见字面形式；限定名、动态码值、别名、自定义客户端、跨块定义和高级注解可能不在覆盖范围。未命中不能证明分层、record理由、SQL安全、事务或错误处理正确，这些始终是必查项；Java长实现的注释质量也人工核对，不谎称现有COM201自动覆盖了Java。
