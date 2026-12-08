@@ -663,18 +663,25 @@ def check_series_opening(path: Path, lines) -> list[Finding]:
 
 MD_IMAGE_LINK = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^\"']*[\"'])?\s*\)")
 UI_VERIFY_CUE = re.compile(
-    r"Swagger|/docs\b|Authorize|Execute|打开浏览器|浏览器打开|打开页面|前端页面|界面效果|Network\s*面板|localhost:5173",
+    r"Swagger|/docs\b|Authorize|Execute|打开浏览器|浏览器打开|打开页面|前端页面|界面效果|Network\s*面板|localhost:5173|登录工作台|打开前端工作台|刷新浏览器|智能问答页",
     re.IGNORECASE,
+)
+RUNTIME_SHOT_IGNORE = re.compile(
+    r'^\s*<!--\s*formal-docs:\s*runtime-shot-ignore\s+reason="([^"\n]+)"\s*-->\s*$'
 )
 
 
 def check_missing_runtime_screenshots(path: Path, lines) -> list[Finding]:
-    """Warn (SHOT101) when UI/Swagger verification prose has zero non-SVG runtime screenshots."""
+    """Block (SHOT101 ERROR) when UI/Swagger verification prose has zero non-SVG runtime screenshots."""
     has_h2 = False
     first_cue: tuple[int, str] | None = None
     runtime_shots = 0
+    waived = False
 
     for number, raw_line, kind, _ in _iter_masked_lines(lines):
+        if kind != "code" and RUNTIME_SHOT_IGNORE.match(raw_line):
+            waived = True
+            continue
         if kind != "text":
             continue
         if raw_line.lstrip().startswith("## "):
@@ -695,14 +702,15 @@ def check_missing_runtime_screenshots(path: Path, lines) -> list[Finding]:
             if cue:
                 first_cue = (number, cue.group(0))
 
-    if has_h2 and first_cue is not None and runtime_shots == 0:
+    if has_h2 and first_cue is not None and runtime_shots == 0 and not waived:
         line_no, cue_text = first_cue
         return [Finding(
-            "WARN",
+            "ERROR",
             line_no,
             "运行截图",
             f"SHOT101 正文包含界面/接口实操验证（命中「{cue_text}」），但全文未检测到真实页面或运行截图"
-            "（已排除同名 .svg 生成的原理图）；请按 references/course-notes.md#运行截图 核实并补齐关键运行截图",
+            "（已排除同名 .svg 生成的原理图）；请按 references/course-notes.md#运行截图 补齐关键运行截图"
+            '（确无需截图时可在正文加 <!-- formal-docs: runtime-shot-ignore reason="..." --> 显式豁免）',
         )]
     return []
 

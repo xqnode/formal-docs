@@ -768,7 +768,22 @@ class CheckNotesTests(unittest.TestCase):
             "demo_no_shot.md",
         )
         findings = check_file(no_shot, {}, None, self.rules)
-        self.assertTrue(any(f.level == "WARN" and "SHOT101" in f.detail for f in findings), findings)
+        self.assertTrue(any(f.level == "ERROR" and "SHOT101" in f.detail for f in findings), findings)
+
+        workbench_no_shot = self.write_note(
+            "## 1. 验证\n\n登录工作台并刷新浏览器核对结果。\n",
+            "demo_workbench_no_shot.md",
+        )
+        findings_wb = check_file(workbench_no_shot, {}, None, self.rules)
+        self.assertTrue(any(f.level == "ERROR" and "SHOT101" in f.detail for f in findings_wb), findings_wb)
+
+        waived_shot = self.write_note(
+            '<!-- formal-docs: runtime-shot-ignore reason="纯后端逻辑已在前节截过同页面" -->\n'
+            "## 1. 验证\n\n登录工作台并刷新浏览器核对结果。\n",
+            "demo_waived_shot.md",
+        )
+        findings_waived = check_file(waived_shot, {}, None, self.rules)
+        self.assertFalse(any("SHOT101" in f.detail for f in findings_waived), findings_waived)
 
         with_shot = self.write_note(
             "## 1. 架构\n\n![架构](images/arch.webp)\n\n"
