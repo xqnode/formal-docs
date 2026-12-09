@@ -770,7 +770,7 @@ class ProseReadabilityTests(unittest.TestCase):
     def test_rd301_flags_brick_paragraph_and_ignores_non_prose_or_urls(self):
         brick = "## 说明\n\n" + "这是连续解释机制与边界条件的内容。" * 24 + "\n"
         findings = check_prose_readability(brick, markdown_lines)
-        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("WARN", 3, "段落可读性")])
+        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("ERROR", 3, "段落可读性")])
         self.assertIn("RD301", findings[0][3])
 
         # Wrapped multi-line single paragraph also triggers RD301.
@@ -812,7 +812,7 @@ class ProseReadabilityTests(unittest.TestCase):
         container_findings = check_prose_readability(container_bricks, markdown_lines)
         self.assertEqual(
             [(lvl, ln) for lvl, ln, _, msg in container_findings if "RD301" in msg],
-            [("WARN", 1), ("WARN", 3), ("WARN", 5)],
+            [("ERROR", 1), ("ERROR", 3), ("ERROR", 5)],
         )
 
         # Thematic break (***) splits adjacent 210-char paragraphs; mismatched table divider does not hide 400-char prose.
@@ -840,12 +840,12 @@ class ProseReadabilityTests(unittest.TestCase):
         self.assertGreaterEqual(len(long_inner), 80)
         doc_cn = f"## 流程\n\n第一行说明。\n第二行主体（{long_inner}）结束。\n"
         findings = check_prose_readability(doc_cn, markdown_lines)
-        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in findings], [("WARN", 4)])
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in findings], [("ERROR", 4)])
         self.assertIn("RD302", findings[0][3])
 
         doc_ascii = f"## 流程\n\n主体({long_inner})结束。\n"
         ascii_findings = check_prose_readability(doc_ascii, markdown_lines)
-        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ascii_findings], [("WARN", 3)])
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ascii_findings], [("ERROR", 3)])
         self.assertIn("RD302", ascii_findings[0][3])
 
         # Markdown emphasis markers (**...**) inside parens do not inflate visible char count (75 visible vs 83 raw), and multiline links keep line numbers exact.
@@ -859,7 +859,7 @@ class ProseReadabilityTests(unittest.TestCase):
             f"第三行（{long_inner}）结束。\n"
         )
         ml_findings = check_prose_readability(multiline_link_doc, markdown_lines)
-        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ml_findings], [("WARN", 5)])
+        self.assertEqual([(lvl, ln) for lvl, ln, _, _ in ml_findings], [("ERROR", 5)])
 
         # Setext heading containing an 80-char paren is NOT reported as prose RD302.
         setext_title = f"标题（{long_inner}）\n====\n\n正文。\n"
@@ -871,7 +871,7 @@ class ProseReadabilityTests(unittest.TestCase):
             "下面核对事务边界（`_write_report()` 与 `_send_alert()` 均遵循 1) 先校验白名单、2) 顺序执行 `db.flush()`，最终由外层 `action_service.execute_actions()` 统一提交并在任意一步失败时整组回滚）：\n"
         )
         mixed_findings = check_prose_readability(mixed, markdown_lines)
-        self.assertTrue(any(lvl == "WARN" and "RD302" in msg for lvl, _, _, msg in mixed_findings))
+        self.assertTrue(any(lvl == "ERROR" and "RD302" in msg for lvl, _, _, msg in mixed_findings))
 
         # Long URLs, inline code calls, images, comments, tables, and normal short parens must NOT trigger RD302.
         safe_doc = (
@@ -895,16 +895,16 @@ class ProseReadabilityTests(unittest.TestCase):
         cp_findings = check_prose_readability(container_parens, markdown_lines)
         self.assertEqual(
             [(lvl, ln) for lvl, ln, _, msg in cp_findings if "RD302" in msg],
-            [("WARN", 3), ("WARN", 5)],
+            [("ERROR", 3), ("ERROR", 5)],
         )
 
-    def test_rd303_flags_dense_inline_code_as_info_and_spares_normal_tutorials(self):
+    def test_rd303_flags_dense_inline_code_as_warn_and_spares_normal_tutorials(self):
         normal_13 = "## 核对\n\n" + "，".join(f"`field_{i}`" for i in range(13)) + " 依次对应返回字段。\n"
         self.assertEqual(check_prose_readability(normal_13, markdown_lines), [])
 
-        dense_16 = "## 核对\n\n" + "，".join(f"`field_{i}`" for i in range(16)) + " 全部挤在同一自然段。\n"
+        dense_16 = "## 核对\n\n" + "，".join(f"`f_{i}`" for i in range(16)) + " 全部挤在同一自然段里但总代码长度未达胶囊墙阻断线。\n"
         findings = check_prose_readability(dense_16, markdown_lines)
-        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("INFO", 3, "段落可读性")])
+        self.assertEqual([(lvl, ln, kind) for lvl, ln, kind, _ in findings], [("WARN", 3, "段落可读性")])
         self.assertIn("RD303", findings[0][3])
 
         # Dense inline code inside table (1-col or 2-col, with or without leading prose), list, or HTML comment is ignored.
@@ -954,7 +954,7 @@ class ProseReadabilityTests(unittest.TestCase):
         short_rd304 = [item for item in check_prose_readability(short_delim, markdown_lines) if "RD304" in item[3]]
         self.assertEqual([(lvl, ln) for lvl, ln, _, _ in short_rd304], [("WARN", 6)], short_rd304)
 
-    def test_check_notes_draft_reports_rd301_rd302_rd303_without_failing_exit_code(self):
+    def test_check_notes_draft_blocks_on_rd301_rd302_and_prints_visual_pressure(self):
         long_inner = (
             "这里补充说明了多个背景条件与环境限制以及版本差异还有前置数据准备和权限边界与并发校验及失败回滚等关键注意要点"
             "同时交代了配置文件与数据库表的对应关系确保读者在执行命令前不会遗漏任何前提参数"
@@ -968,11 +968,83 @@ class ProseReadabilityTests(unittest.TestCase):
             + f"| 项 | 说明 |\n| --- | --- |\n| 过长 | {long_cell} |\n"
         )
         res = self.run_cli(doc, "--draft")
-        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("视觉压迫：胶囊墙 0 / 砖头段 1 / 长括号 1 / 长句 0 / 无呼吸带 0", res.stdout)
         self.assertIn("RD301", res.stdout)
         self.assertIn("RD302", res.stdout)
         self.assertIn("RD303", res.stdout)
         self.assertIn("RD304", res.stdout)
+
+    def test_rd308_path_wall_capsule_wall_dedup_and_false_positive_guards(self):
+        # Preamble (before first H2) stacking 4 paths -> single RD308 ERROR (deduped against single-paragraph check)
+        preamble_doc = (
+            "本节涉及 `backend/app/api/routes.py`、`backend/app/services/graph.py`、"
+            "`backend/app/models/chunk.py` 和 `backend/tests/test_graph.py` 四个核心文件。\n\n"
+            "## 正文\n\n简短说明。\n"
+        )
+        p_findings = check_prose_readability(preamble_doc, markdown_lines)
+        p_rd308 = [f for f in p_findings if "RD308" in f[3]]
+        self.assertEqual(len(p_rd308), 1, p_findings)
+        self.assertEqual(p_rd308[0][0], "ERROR")
+
+        # Slash word pairs (PDF/Markdown, ERROR/WARN, GET/POST), dates (2026/12/09), and URLs must NOT trigger RD308.
+        safe_slashes = (
+            "## 正常说明\n\n"
+            "支持 PDF/Markdown 解析，按 ERROR/WARN 分级，兼容 GET/POST 请求，记录日期 2026/12/09，"
+            "参考 https://example.com/a/b/c/d.py 与 `SET LOCAL hnsw.iterative_scan = relaxed_order`。\n"
+        )
+        self.assertEqual(check_prose_readability(safe_slashes, markdown_lines), [])
+
+        # Capsule wall: >=12 inline code spans + >=120 raw code chars + >=45% visual ratio -> RD308 ERROR
+        capsule_doc = (
+            "## 胶囊墙\n\n"
+            "参数依次包括 "
+            + "、".join(f"`config_option_item_{i}`" for i in range(13))
+            + " 共十三项。\n"
+        )
+        cap_findings = check_prose_readability(capsule_doc, markdown_lines)
+        self.assertTrue(any(lvl == "ERROR" and "RD308" in msg for lvl, _, _, msg in cap_findings), cap_findings)
+
+        # Normal 8-span technical paragraph with long identifiers must NOT false-trigger RD308
+        normal_tech = (
+            "## 正常技术段\n\n"
+            "执行前先在事务里设置 `SET LOCAL hnsw.iterative_scan = relaxed_order`，再传 `allowed_kb_ids`、"
+            "`active_version_id`、`live_chunks`、`chunk_hash`、`version_chunks`、`base_revision_id` 与 `wiki_citations` 即可完成隔离过滤。\n"
+        )
+        self.assertFalse(any("RD308" in msg for _, _, _, msg in check_prose_readability(normal_tech, markdown_lines)))
+
+    def test_rd309_no_breather_and_prose_ignore_binding(self):
+        # 5 paragraphs * 220 chars = 1100 chars without any heading/list/table/code/image -> RD309 ERROR at first para
+        p220 = "这是一段用于说明系统设计背景与模块职责边界的正常说明段落内容。" * 7 + "完成。"  # ~213 chars
+        no_breather = "## 原理\n\n" + "\n\n".join([p220] * 5) + "\n"
+        nb_findings = check_prose_readability(no_breather, markdown_lines)
+        nb_rd309 = [f for f in nb_findings if "RD309" in f[3]]
+        self.assertEqual(len(nb_rd309), 1, nb_findings)
+        self.assertEqual((nb_rd309[0][0], nb_rd309[0][1]), ("ERROR", 3))
+
+        # 3 consecutive dense paragraphs (>260 chars each, total ~840 < 1000) -> RD309 ERROR
+        p280 = "这是一段较厚的技术解释段落用于测试三连厚段无呼吸带规则触发。" * 10  # 290 chars
+        streak_doc = "## 原理\n\n" + "\n\n".join([p280] * 3) + "\n"
+        st_rd309 = [f for f in check_prose_readability(streak_doc, markdown_lines) if "RD309" in f[3]]
+        self.assertEqual(len(st_rd309), 1)
+        self.assertEqual(st_rd309[0][0], "ERROR")
+
+        # prose-ignore downgrades RD301, RD304 (above table), and RD309 to INFO; ALL/empty reason errors
+        huge_cell = "超长表格单元格说明内容用于验证阻断阈值与整表豁免机制。" * 12  # > 260 chars
+        exempt_doc = (
+            "## 豁免测试\n\n"
+            '<!-- formal-docs: prose-ignore rules="RD309" reason="连续推导需完整阅读" -->\n'
+            + "\n\n".join([p220] * 5) + "\n\n"
+            '<!-- formal-docs: prose-ignore rules="RD304" reason="对照表保留完整说明" -->\n'
+            "| 项 | 说明 |\n| --- | --- |\n"
+            f"| 长格 | {huge_cell} |\n\n"
+            '<!-- formal-docs: prose-ignore rules="ALL" reason="不允许全豁免" -->\n'
+            "短句。\n"
+        )
+        ex_findings = check_prose_readability(exempt_doc, markdown_lines)
+        self.assertTrue(any(lvl == "INFO" and "RD309" in msg for lvl, _, _, msg in ex_findings), ex_findings)
+        self.assertTrue(any(lvl == "INFO" and "RD304" in msg for lvl, _, _, msg in ex_findings), ex_findings)
+        self.assertTrue(any(lvl == "ERROR" and "禁止 ALL" in msg for lvl, _, _, msg in ex_findings), ex_findings)
 
     def test_rd307_flags_dense_paragraph_and_list_without_overlapping_rd301_or_rd306(self):
         dense_para = "这是需要拆分讲解的较长段落内容说明。" * 18  # 306 chars (>260 and <400)

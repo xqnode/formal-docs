@@ -25,7 +25,7 @@ class TestReviewPreflight(unittest.TestCase):
 >>> [check_notes (草稿级)]
 
 === D:/demo/lesson.md ===
-  画像：正文 1200 字 | 代码块 2 个
+  文档画像：80 行 | 正文 1200 字 | 代码 20 行 | 视觉压迫：胶囊墙 0 / 砖头段 0 / 长括号 0 / 长句 0 / 无呼吸带 0
   ERROR L10   [禁用词] 出现内部话术
   WARN  L22   [口播词] 出现「来看」
   WARN  L35   [DIAG101] 图解缺少 diagram-type 声明

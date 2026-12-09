@@ -33,13 +33,27 @@ PROSE_BRICK_CHARS = 400
 PROSE_DENSE_PARAGRAPH_CHARS = 260
 PROSE_PAREN_CHARS = 80
 PROSE_INLINE_CODE_SPANS = 15
-PROSE_TABLE_CELL_CHARS = 180
+PROSE_TABLE_CELL_CHARS = 150
+PROSE_TABLE_CELL_WARN_CHARS = 150
+PROSE_TABLE_CELL_ERROR_CHARS = 260
 PROSE_SENTENCE_CHARS = 200
 PROSE_SENTENCE_CODE_CAP = 8
 PROSE_LIST_WALL_CHARS = 1200
 PROSE_LIST_WALL_ITEMS = 6
 PROSE_DENSE_LIST_CHARS = 700
 PROSE_DENSE_LIST_ITEMS = 5
+PROSE_PATH_WALL_COUNT = 4
+PROSE_CAPSULE_MIN_SPANS = 12
+PROSE_CAPSULE_MIN_RAW_CHARS = 120
+PROSE_CAPSULE_VISUAL_RATIO = 0.45
+PROSE_CAPSULE_RAW_CHARS = 180
+PROSE_NO_BREATHER_CHARS = 1000
+PROSE_NO_BREATHER_DENSE_STREAK = 3
+PROSE_IGNORE_RULES = frozenset({"RD301", "RD302", "RD304", "RD305", "RD306", "RD308", "RD309"})
+PROSE_IGNORE_COMMENT = re.compile(
+    r"^\s*<!--\s*formal-docs:\s*prose-ignore\b(.*?)-->\s*$",
+    re.I,
+)
 BURDEN_DATA_LANGUAGES = frozenset({
     "json", "jsonc", "yaml", "yml", "toml", "xml",
     "text", "txt", "output", "plain", "log", "csv",
@@ -1495,9 +1509,9 @@ def _yaml_frontmatter_end(lines: list[str]) -> int:
     return 0
 
 
-def _extract_tables_from_group(group: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """Extract header and body rows from GFM tables inside one contiguous text group."""
-    rows: list[tuple[int, str]] = []
+def _extract_tables_from_group(group: list[tuple[int, str]]) -> list[tuple[int, int, str]]:
+    """Extract (table_start_line, row_line, row_text) from GFM tables inside one contiguous text group."""
+    rows: list[tuple[int, int, str]] = []
     idx = 0
     total = len(group)
     while idx < total:
@@ -1509,22 +1523,23 @@ def _extract_tables_from_group(group: list[tuple[int, str]]) -> list[tuple[int, 
                 and (ANY_TABLE_DIVIDER.fullmatch(divider_line) or GFM_SHORT_TABLE_DIVIDER.fullmatch(divider_line))
                 and len(_table_cells(header_line)) == len(_table_cells(divider_line))
             ):
-                rows.append(group[idx])
+                table_start = group[idx][0]
+                rows.append((table_start, group[idx][0], group[idx][1]))
                 idx += 2
                 while idx < total and "|" in group[idx][1]:
-                    rows.append(group[idx])
+                    rows.append((table_start, group[idx][0], group[idx][1]))
                     idx += 1
                 continue
         idx += 1
     return rows
 
 
-def _markdown_table_rows(text: str, scanner) -> list[tuple[int, str]]:
-    """Collect GFM table header and body rows outside frontmatter, fences, and comments."""
+def _markdown_table_rows(text: str, scanner) -> list[tuple[int, int, str]]:
+    """Collect (table_start_line, row_line, row_text) for GFM table rows outside frontmatter, fences, and comments."""
     lines = text.splitlines()
     frontmatter_end = _yaml_frontmatter_end(lines)
 
-    rows: list[tuple[int, str]] = []
+    rows: list[tuple[int, int, str]] = []
     group: list[tuple[int, str]] = []
     group_context = None
 
@@ -1625,72 +1640,461 @@ def _contiguous_list_walls(text: str, scanner) -> list[tuple[int, int, int]]:
     return groups
 
 
-def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
-    """Flag single-paragraph walls (RD301), overlong parentheticals (RD302), dense inline code (RD303),
-    bloated Markdown table cells (RD304), overlong run-on sentences (RD305), long list walls (RD306),
-    and dense paragraphs/lists (RD307).
+_FILE_PATH_EXT_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])"
+    r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\."
+    r"(?:py|js|jsx|ts|tsx|vue|java|go|rs|sql|html|css|scss|md|json|yaml|yml|toml|ini|env|sh|ps1|bat|txt|xml|csv|svg|png|webp|jpg|jpeg|pdf|conf|cfg|lock)"
+    r"(?![A-Za-z0-9_.-])",
+    re.I,
+)
+_FILE_PATH_MULTI_SLASH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./:-])"
+    r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+){2,}"
+    r"(?![A-Za-z0-9_.-])"
+)
+_PURE_NUMERIC_DATE_RE = re.compile(r"^\d{2,4}/\d{1,2}/\d{1,4}$")
 
-    RD301-RD302, RD305, and paragraph RD307 inspect ordinary prose paragraphs, list items, and blockquotes;
-    RD303 inspects ordinary prose paragraphs only; RD304 inspects GFM table cells;
-    RD306 and list RD307 inspect contiguous same-kind list groups (including loose lists) outside code blocks and comments.
+
+def _extract_file_paths(block_text: str) -> list[str]:
+    """Extract real slash-delimited file paths from a prose block (excluding URLs, dates, and A/B word pairs)."""
+    cleaned = block_text
+    for match in reversed(image_spans(cleaned)):
+        cleaned = cleaned[:match.start()] + " " + cleaned[match.end():]
+    cleaned = re.sub(r"<!--.*?-->", " ", cleaned, flags=re.S)
+    cleaned = INLINE_LINK_RE.sub(r"\1", cleaned)
+    cleaned = REF_LINK_RE.sub(r"\1", cleaned)
+    cleaned = BARE_URL_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"(?:ftp|mailto|data|file)://\S+", " ", cleaned, flags=re.I)
+
+    hits: list[tuple[int, int, str]] = []
+    for m in _FILE_PATH_EXT_RE.finditer(cleaned):
+        hits.append((m.start(), m.end(), m.group(0)))
+    for m in _FILE_PATH_MULTI_SLASH_RE.finditer(cleaned):
+        token = m.group(0)
+        if _PURE_NUMERIC_DATE_RE.fullmatch(token):
+            continue
+        if not any(ch.isalpha() for ch in token):
+            continue
+        if any(s <= m.start() and m.end() <= e for s, e, _ in hits):
+            continue
+        hits.append((m.start(), m.end(), token))
+    hits.sort(key=lambda item: item[0])
+    return [tok for _, _, tok in hits]
+
+
+def _visual_width(s: str) -> float:
+    """Estimate visual width: ASCII non-whitespace ~0.55 of CJK full-width char."""
+    width = 0.0
+    for ch in s:
+        if ch.isspace():
+            continue
+        width += 0.55 if ord(ch) < 128 else 1.0
+    return width
+
+
+def _inline_code_capsule_metrics(block_text: str) -> tuple[int, int, float]:
+    """Return (code_span_count, raw_code_chars, code_visual_ratio) for an ordinary prose block."""
+    cleaned = block_text
+    for match in reversed(image_spans(cleaned)):
+        cleaned = cleaned[:match.start()] + "\n" * match.group(0).count("\n") + cleaned[match.end():]
+    ranges = _inline_code_ranges(cleaned)
+    code_tokens = [cleaned[inner_start:inner_end] for _, inner_start, inner_end, _ in ranges]
+
+    sentinel = "@@FDCAP"
+    while sentinel in cleaned:
+        sentinel += "_"
+    parts: list[str] = []
+    cursor = 0
+    for idx, (span_start, _, _, span_end) in enumerate(ranges):
+        parts.append(cleaned[cursor:span_start])
+        parts.append(f"{sentinel}{idx}@@")
+        cursor = span_end
+    parts.append(cleaned[cursor:])
+    tokenized = "".join(parts)
+
+    tokenized = re.sub(r"<!--.*?-->", " ", tokenized, flags=re.S)
+    tokenized = INLINE_LINK_RE.sub(r"\1", tokenized)
+    tokenized = REF_LINK_RE.sub(r"\1", tokenized)
+    tokenized = BARE_URL_RE.sub(" ", tokenized)
+    tokenized = PROSE_HTML_TAG_RE.sub(" ", tokenized)
+
+    token_re = re.compile(re.escape(sentinel) + r"(\d+)@@")
+    prose_width = 0.0
+    code_width = 0.0
+    raw_code_chars = 0
+    spans = 0
+    pos = 0
+    for match in token_re.finditer(tokenized):
+        prose_seg = _PROSE_EMPHASIS_RE.sub("", tokenized[pos:match.start()])
+        prose_width += _visual_width(prose_seg)
+        code_inner = code_tokens[int(match.group(1))]
+        raw_code_chars += len(re.sub(r"\s+", "", code_inner))
+        code_width += _visual_width(code_inner)
+        spans += 1
+        pos = match.end()
+    tail_seg = _PROSE_EMPHASIS_RE.sub("", tokenized[pos:])
+    prose_width += _visual_width(tail_seg)
+    total_width = prose_width + code_width
+    ratio = (code_width / total_width) if total_width > 0 else 0.0
+    return spans, raw_code_chars, ratio
+
+
+def _parse_prose_ignores(lines: list[str], scanner) -> tuple[dict[int, dict[str, str]], dict[str, str], list[tuple[str, int, str, str]]]:
+    """Parse `<!-- formal-docs: prose-ignore rules="..." reason="..." -->` comments.
+
+    Returns (line_ignores, preamble_ignores, errors), where line_ignores maps a comment's
+    line number to {rule: reason}, and preamble_ignores collects comments appearing before
+    the first prose/heading (for multi-paragraph opening preamble RD308).
+    """
+    frontmatter_end = _yaml_frontmatter_end(lines)
+    line_ignores: dict[int, dict[str, str]] = {}
+    preamble_ignores: dict[str, str] = {}
+    errors: list[tuple[str, int, str, str]] = []
+    seen_content = False
+
+    for number, raw, kind, _ in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind != "comment":
+            if raw.strip():
+                seen_content = True
+            continue
+        m = PROSE_IGNORE_COMMENT.match(raw)
+        if not m:
+            continue
+        attrs = dict(BURDEN_IGNORE_ATTR.findall(m.group(1)))
+        raw_rules = [r.strip().upper() for r in attrs.get("rules", "").split(",") if r.strip()]
+        reason = attrs.get("reason", "").strip()
+        if not raw_rules or "ALL" in raw_rules or not reason:
+            errors.append((
+                "ERROR", number, "段落可读性",
+                "prose-ignore 豁免注释必须提供具体 rules（禁止 ALL）与非空 reason",
+            ))
+            continue
+        unknown = [r for r in raw_rules if r not in PROSE_IGNORE_RULES]
+        if unknown:
+            errors.append((
+                "ERROR", number, "段落可读性",
+                f"prose-ignore 包含不支持的规则：{', '.join(unknown)}",
+            ))
+            continue
+        rule_map = {r: reason for r in raw_rules}
+        line_ignores[number] = rule_map
+        if not seen_content:
+            preamble_ignores.update(rule_map)
+    return line_ignores, preamble_ignores, errors
+
+
+def _lookup_prose_ignore(
+    target_line: int,
+    rule: str,
+    lines: list[str],
+    line_ignores: dict[int, dict[str, str]],
+) -> str | None:
+    """Look 1-2 lines immediately above target_line (allowing blank lines/other ignore comments) for a prose-ignore."""
+    idx = target_line - 1
+    checked = 0
+    while idx >= 1 and checked < 4:
+        if idx in line_ignores:
+            if rule in line_ignores[idx]:
+                return line_ignores[idx][rule]
+            idx -= 1
+            checked += 1
+            continue
+        if not lines[idx - 1].strip():
+            idx -= 1
+            checked += 1
+            continue
+        break
+    return None
+
+
+def _prose_no_breather_runs(text: str, scanner) -> list[list[tuple[int, int]]]:
+    """Collect contiguous runs of ordinary top-level prose paragraphs unbroken by headings/code/tables/lists/quotes/images."""
+    lines = text.splitlines()
+    frontmatter_end = _yaml_frontmatter_end(lines)
+    runs: list[list[tuple[int, int]]] = []
+    cur_run: list[tuple[int, int]] = []
+    pending: list[tuple[int, str]] = []
+
+    def flush_para():
+        if not pending:
+            return
+        # Check if pending contains an embedded GFM table; if so, tables break the run.
+        idx = 0
+        total = len(pending)
+        prose_buf: list[tuple[int, str]] = []
+
+        def emit_buf():
+            if not prose_buf:
+                return
+            chars, _, _ = _clean_paragraph_for_readability("\n".join(t for _, t in prose_buf))
+            if chars > 0:
+                cur_run.append((prose_buf[0][0], chars))
+            prose_buf.clear()
+
+        while idx < total:
+            if idx + 1 < total:
+                h_line = pending[idx][1]
+                d_line = pending[idx + 1][1]
+                if (
+                    "|" in h_line
+                    and "|" in d_line
+                    and ANY_TABLE_DIVIDER.fullmatch(d_line)
+                    and len(_table_cells(h_line)) == len(_table_cells(d_line))
+                ):
+                    emit_buf()
+                    flush_run()
+                    idx += 2
+                    while idx < total and "|" in pending[idx][1]:
+                        idx += 1
+                    continue
+            prose_buf.append(pending[idx])
+            idx += 1
+        emit_buf()
+        pending.clear()
+
+    def flush_run():
+        if cur_run:
+            runs.append(list(cur_run))
+            cur_run.clear()
+
+    for number, raw, kind, context in scanner(lines, normalized=True):
+        if number <= frontmatter_end:
+            continue
+        if kind == "comment":
+            flush_para()
+            continue
+        if kind in {"open", "body", "close", "unclosed", "code"}:
+            flush_para()
+            flush_run()
+            continue
+        if not raw.strip():
+            flush_para()
+            continue
+        if context:
+            # Lists or blockquotes break pure-prose runs.
+            flush_para()
+            flush_run()
+            continue
+        if (
+            HEADING.match(raw)
+            or LINK_REF_DEF_LINE.fullmatch(raw)
+            or THEMATIC_BREAK_LINE.fullmatch(raw)
+            or (image_spans(raw) and not without_images(raw).strip())
+        ):
+            flush_para()
+            flush_run()
+            continue
+        if SETEXT_UNDERLINE_LINE.fullmatch(raw):
+            pending.clear()
+            flush_run()
+            continue
+        pending.append((number, raw))
+    flush_para()
+    flush_run()
+    return runs
+
+
+def _first_h2_line(lines: list[str], scanner) -> int:
+    """Return line number of the first H2 heading, or 0 if no H2 exists."""
+    frontmatter_end = _yaml_frontmatter_end(lines)
+    for number, raw, kind, _ in scanner(lines, normalized=True):
+        if number <= frontmatter_end or kind != "text":
+            continue
+        m = HEADING.match(raw)
+        if m and len(m.group(1)) == 2:
+            return number
+    return 0
+
+
+def analyze_prose_readability(text: str, scanner) -> tuple[list[tuple[str, int, str, str]], dict[str, int]]:
+    """Flag prose/table readability & visual-pressure gates (RD301-RD309) and return (findings, visual_pressure).
+
+    ERROR hard gates (with single-block `prose-ignore` support):
+    - RD301: single paragraph/list item/blockquote >= 400 chars
+    - RD302: single parenthetical >= 80 chars
+    - RD304 (ERROR tier): Markdown table cell >= 260 chars (150-259 stays WARN)
+    - RD305: single sentence >= 200 chars
+    - RD306: contiguous same-kind list >= 6 items and >= 1,200 chars
+    - RD308: >= 4 slash file paths in opening preamble or single block, OR inline-code capsule wall
+             (>= 12 spans AND (visual width ratio >= 45% OR raw code chars >= 180))
+    - RD309: contiguous pure-prose no-breather run (>= 2 paragraphs totaling >= 1,000 chars,
+             OR >= 3 consecutive dense paragraphs > 260 chars)
+
+    WARN advisory hints:
+    - RD303: ordinary paragraph >= 15 inline code spans
+    - RD304 (WARN tier): Markdown table cell 150-259 chars
+    - RD307: single block > 260 chars (below RD301) or >= 5 list items > 700 chars (below RD306)
     """
     text = normalized_source(text)
-    findings: list[tuple[str, int, str, str]] = []
-    for start_line, block_text, in_container in _readability_paragraphs(text, scanner):
+    lines = text.splitlines()
+    line_ignores, preamble_ignores, findings = _parse_prose_ignores(lines, scanner)
+    vp = {
+        "capsule_wall": 0,
+        "brick_para": 0,
+        "long_paren": 0,
+        "long_sentence": 0,
+        "no_breather": 0,
+    }
+
+    def record_hard(rule: str, line_no: int, detail: str, ignore_target: int, vp_key: str | None = None, *, allow_preamble_ignore: bool = False) -> None:
+        reason = _lookup_prose_ignore(ignore_target, rule, lines, line_ignores)
+        if reason is None and allow_preamble_ignore:
+            reason = preamble_ignores.get(rule)
+        if reason is not None:
+            findings.append(("INFO", line_no, "段落可读性", f"{rule} 已按显式例外豁免（{reason}）；{detail}"))
+        else:
+            findings.append(("ERROR", line_no, "段落可读性", detail))
+            if vp_key is not None:
+                vp[vp_key] += 1
+
+    paragraphs = _readability_paragraphs(text, scanner)
+    first_h2 = _first_h2_line(lines, scanner)
+
+    # Opening preamble (before first H2) path-stacking check (RD308).
+    preamble_paras = [p for p in paragraphs if first_h2 > 0 and p[0] < first_h2]
+    preamble_flagged_lines: set[int] = set()
+    if preamble_paras:
+        preamble_paths: list[str] = []
+        for _, p_text, _ in preamble_paras:
+            preamble_paths.extend(_extract_file_paths(p_text))
+        if len(preamble_paths) >= PROSE_PATH_WALL_COUNT:
+            first_p_line = preamble_paras[0][0]
+            detail = (
+                f"RD308 开篇导语（首个 H2 前）集中堆砌 {len(preamble_paths)} 个文件路径（上限 {PROSE_PATH_WALL_COUNT - 1} 个）；"
+                "开篇罗列成串路径易造成视觉压迫，请在对应小节讲到代码时就近点明，或改用简表集中对照"
+            )
+            record_hard("RD308", first_p_line, detail, first_p_line, "capsule_wall", allow_preamble_ignore=True)
+            for p_line, _, _ in preamble_paras:
+                preamble_flagged_lines.add(p_line)
+
+    for start_line, block_text, in_container in paragraphs:
         char_count, paren_text, code_span_count = _clean_paragraph_for_readability(block_text)
         _, sent_text, _ = _clean_paragraph_for_readability(block_text, mask_code_sentences=True)
         if char_count >= PROSE_BRICK_CHARS:
-            findings.append((
-                "WARN", start_line, "段落可读性",
-                f"RD301 单段正文达 {char_count} 字（建议不超过 {PROSE_BRICK_CHARS - 1} 字）；"
-                "单段砖头不利于扫读，建议按独立观点拆成 2～4 行短段或列表",
-            ))
+            detail = (
+                f"RD301 单段正文达 {char_count} 字（上限 {PROSE_BRICK_CHARS - 1} 字）；"
+                "单段砖头阻断扫读，请按独立观点拆成 2～4 行短段或短列表"
+            )
+            record_hard("RD301", start_line, detail, start_line, "brick_para")
         elif char_count > PROSE_DENSE_PARAGRAPH_CHARS:
             findings.append((
                 "WARN", start_line, "段落可读性",
                 f"RD307 单段正文达 {char_count} 字（超过 {PROSE_DENSE_PARAGRAPH_CHARS} 字定位阈值）；"
                 "可复核能否拆成短段、表格或删去与图/码重复的复述",
             ))
+
         for open_idx, paren_chars in _overlong_parens(paren_text):
             line_no = start_line + paren_text[:open_idx].count("\n")
-            findings.append((
-                "WARN", line_no, "段落可读性",
-                f"RD302 括号附注达 {paren_chars} 字（建议不超过 {PROSE_PAREN_CHARS - 1} 字）；"
-                "过长的括号插注会打断主干阅读，建议拆成独立短句或挪到段末",
-            ))
+            detail = (
+                f"RD302 括号附注达 {paren_chars} 字（上限 {PROSE_PAREN_CHARS - 1} 字）；"
+                "过长的括号插注会劈开主干阅读，请拆成独立短句或挪到段末"
+            )
+            record_hard("RD302", line_no, detail, start_line, "long_paren")
+
+        # RD308: single-block file-path wall OR inline-code capsule wall (deduped against preamble RD308).
+        rd308_hit = start_line in preamble_flagged_lines
+        if not rd308_hit:
+            paths = _extract_file_paths(block_text)
+            if len(paths) >= PROSE_PATH_WALL_COUNT:
+                detail = (
+                    f"RD308 单段集中堆砌 {len(paths)} 个文件路径（上限 {PROSE_PATH_WALL_COUNT - 1} 个）；"
+                    "请在讲到对应代码时就近点明路径，或改为小表/短列表"
+                )
+                record_hard("RD308", start_line, detail, start_line, "capsule_wall")
+                rd308_hit = True
+        if not rd308_hit and not in_container:
+            cap_spans, raw_code_chars, visual_ratio = _inline_code_capsule_metrics(block_text)
+            if cap_spans >= PROSE_CAPSULE_MIN_SPANS and (
+                (raw_code_chars >= PROSE_CAPSULE_MIN_RAW_CHARS and visual_ratio >= PROSE_CAPSULE_VISUAL_RATIO)
+                or raw_code_chars >= PROSE_CAPSULE_RAW_CHARS
+            ):
+                detail = (
+                    f"RD308 单段形成灰色代码胶囊墙（{cap_spans} 处行内代码、累计 {raw_code_chars} 字符、视觉占比 {round(visual_ratio * 100)}%）；"
+                    "请改用参数/字段对照表或短列表，避免满屏行内代码药丸"
+                )
+                record_hard("RD308", start_line, detail, start_line, "capsule_wall")
+                rd308_hit = True
+
         if not in_container and code_span_count >= PROSE_INLINE_CODE_SPANS:
             findings.append((
-                "INFO", start_line, "段落可读性",
+                "WARN", start_line, "段落可读性",
                 f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"
-                "符号过密易增加扫读负担，可酌情改用参数对照表或短列表",
+                "符号过密易增加扫读负担，建议改用参数对照表或短列表",
             ))
+
         for sent_offset, sent_chars in _overlong_sentences(sent_text):
             line_no = start_line + sent_text[:sent_offset].count("\n")
-            findings.append((
-                "WARN", line_no, "段落可读性",
-                f"RD305 单句达 {sent_chars} 字（建议不超过 {PROSE_SENTENCE_CHARS - 1} 字）；"
-                "一逗到底的长难句会加重阅读负担，建议按因果或步骤拆成短句",
-            ))
+            detail = (
+                f"RD305 单句达 {sent_chars} 字（上限 {PROSE_SENTENCE_CHARS - 1} 字）；"
+                "一逗到底的长难句会加重阅读负担，请按因果或步骤拆成短句"
+            )
+            record_hard("RD305", line_no, detail, start_line, "long_sentence")
+
+    # RD309: contiguous pure-prose no-breather band.
+    for run in _prose_no_breather_runs(text, scanner):
+        total_chars = sum(c for _, c in run)
+        dense_streak = 0
+        max_dense_streak = 0
+        streak_start = run[0][0]
+        max_streak_start = run[0][0]
+        for ln, chars in run:
+            if chars > PROSE_DENSE_PARAGRAPH_CHARS:
+                if dense_streak == 0:
+                    streak_start = ln
+                dense_streak += 1
+                if dense_streak > max_dense_streak:
+                    max_dense_streak = dense_streak
+                    max_streak_start = streak_start
+            else:
+                dense_streak = 0
+        if len(run) >= 2 and total_chars >= PROSE_NO_BREATHER_CHARS:
+            detail = (
+                f"RD309 连续 {len(run)} 段纯文字累计 {total_chars} 字（上限 {PROSE_NO_BREATHER_CHARS - 1} 字）无标题/列表/表/图/代码切换；"
+                "请插入结构换气点（小标题、对照表、短列表、图解或代码示例）"
+            )
+            record_hard("RD309", run[0][0], detail, run[0][0], "no_breather")
+        elif max_dense_streak >= PROSE_NO_BREATHER_DENSE_STREAK:
+            detail = (
+                f"RD309 连续 {max_dense_streak} 段均为 {PROSE_DENSE_PARAGRAPH_CHARS}+ 字厚段且无结构切换；"
+                "请拆短段落或穿插列表、表格、图解或代码示例提供视觉换气点"
+            )
+            record_hard("RD309", max_streak_start, detail, max_streak_start, "no_breather")
+
     for list_start, item_count, list_chars in _contiguous_list_walls(text, scanner):
         if item_count >= PROSE_LIST_WALL_ITEMS and list_chars >= PROSE_LIST_WALL_CHARS:
-            findings.append((
-                "WARN", list_start, "段落可读性",
-                f"RD306 连续列表达 {item_count} 条、累计 {list_chars} 字（建议分组或控制在 {PROSE_LIST_WALL_CHARS - 1} 字内）；"
-                "长列表墙不利于定位重点，建议按主题拆成小节、表格或图示",
-            ))
+            detail = (
+                f"RD306 连续列表达 {item_count} 条、累计 {list_chars} 字（上限 {PROSE_LIST_WALL_CHARS - 1} 字）；"
+                "长列表墙不利于定位重点，请按主题拆成小节、表格或图示"
+            )
+            record_hard("RD306", list_start, detail, list_start)
         elif item_count >= PROSE_DENSE_LIST_ITEMS and list_chars > PROSE_DENSE_LIST_CHARS:
             findings.append((
                 "WARN", list_start, "段落可读性",
                 f"RD307 连续列表达 {item_count} 条、累计 {list_chars} 字（超过 {PROSE_DENSE_LIST_CHARS} 字定位阈值）；"
                 "可复核能否精简复述、拆分组或改用对照表",
             ))
-    for line_no, row_text in _markdown_table_rows(text, scanner):
+
+    for table_start, line_no, row_text in _markdown_table_rows(text, scanner):
         for col_idx, cell_text in enumerate(_table_cells(row_text), 1):
             cell_chars, _, _ = _clean_paragraph_for_readability(cell_text)
-            if cell_chars >= PROSE_TABLE_CELL_CHARS:
+            if cell_chars >= PROSE_TABLE_CELL_ERROR_CHARS:
+                detail = (
+                    f"RD304 表格第 {col_idx} 列单元格达 {cell_chars} 字（阻断上限 {PROSE_TABLE_CELL_ERROR_CHARS - 1} 字）；"
+                    "超长单元格会撑爆窄栏折行，请精简为关键结论，长说明移至表下列表或正文"
+                )
+                record_hard("RD304", line_no, detail, table_start)
+            elif cell_chars >= PROSE_TABLE_CELL_WARN_CHARS:
                 findings.append((
                     "WARN", line_no, "段落可读性",
-                    f"RD304 表格第 {col_idx} 列单元格达 {cell_chars} 字（建议不超过 {PROSE_TABLE_CELL_CHARS - 1} 字）；"
+                    f"RD304 表格第 {col_idx} 列单元格达 {cell_chars} 字（建议不超过 {PROSE_TABLE_CELL_WARN_CHARS - 1} 字）；"
                     "单元格过长易造成窄栏折行和扫读困难，建议精简为关键结论，长说明移至表下列表或正文",
                 ))
+    return findings, vp
+
+
+def check_prose_readability(text: str, scanner) -> list[tuple[str, int, str, str]]:
+    """Return prose/table readability findings (RD301-RD309)."""
+    findings, _ = analyze_prose_readability(text, scanner)
     return findings

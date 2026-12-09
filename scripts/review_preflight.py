@@ -31,7 +31,7 @@ from extract_blocks import fenced_blocks  # noqa: E402
 FINDING_RE = re.compile(
     r"^\s*(ERROR|WARN|INFO)\s+(?:L(\d+))?\s*\[([^\]]+)\]\s*(.+?)\s*$"
 )
-PROFILE_RE = re.compile(r"^\s*(画像[：:].+?)\s*$")
+PROFILE_RE = re.compile(r"^\s*((?:文档)?画像[：:].+?)\s*$")
 SUMMARY_RE = re.compile(r"合计[：:]\s*ERROR\s+(\d+)\s*/\s*WARN\s+(\d+)\s*/\s*INFO\s+(\d+)")
 
 # High-risk WARN categories that must be surfaced even when verify_doc --draft exits 0.

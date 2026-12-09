@@ -177,7 +177,7 @@ class DiagramVarietyTest(unittest.TestCase):
             hits = diagram_variety.check_diagram_variety(doc, text, check_notes.markdown_lines)
             summary = [(lvl, d.split()[0]) for lvl, _, _, d in hits]
             self.assertIn(("ERROR", "DIAG103"), summary)
-            self.assertIn(("WARN", "DIAG104"), summary)
+            self.assertIn(("ERROR", "DIAG104"), summary)
             self.assertIn(("INFO", "DIAG103"), summary)
             self.assertIn(("INFO", "DIAG104"), summary)
 

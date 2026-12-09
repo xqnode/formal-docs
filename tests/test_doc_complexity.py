@@ -40,7 +40,7 @@ class DocAndParagraphComplexityTest(unittest.TestCase):
         hits = reading_burden.check_prose_readability(run_on, check_notes.markdown_lines)
         rd305 = [item for item in hits if "RD305" in item[3]]
         self.assertEqual(len(rd305), 1)
-        self.assertEqual(rd305[0][0], "WARN")
+        self.assertEqual(rd305[0][0], "ERROR")
         self.assertEqual(rd305[0][1], 3)
 
     def test_rd306_long_list_wall_triggers(self):
@@ -50,7 +50,7 @@ class DocAndParagraphComplexityTest(unittest.TestCase):
         hits = reading_burden.check_prose_readability(md, check_notes.markdown_lines)
         rd306 = [h for h in hits if "RD306" in h[3]]
         self.assertEqual(len(rd306), 1)
-        self.assertEqual(rd306[0][0], "WARN")
+        self.assertEqual(rd306[0][0], "ERROR")
 
         # Only 5 items should not trigger RD306
         md_5 = "## 1. 清单\n\n" + "\n".join([item] * 5) + "\n"
@@ -59,13 +59,13 @@ class DocAndParagraphComplexityTest(unittest.TestCase):
 
     def test_doc101_prose_warn_and_error(self):
         para = "这是一段用于测试整篇字数的普通中文说明。" * 5  # 100 chars
-        doc_warn = "## 1. 正文\n\n" + "\n\n".join([para] * 102) + "\n"
+        doc_warn = "## 1. 正文\n\n" + "\n\n".join([para] * 85) + "\n"
         _, hits_w = doc_complexity.analyze_doc_complexity(doc_warn, check_notes.markdown_lines)
         doc101_w = [h for h in hits_w if h[3].startswith("DOC101 ")]
         self.assertEqual(len(doc101_w), 1)
         self.assertEqual(doc101_w[0][0], "WARN")
 
-        doc_err = "## 1. 正文\n\n" + "\n\n".join([para] * 145) + "\n"
+        doc_err = "## 1. 正文\n\n" + "\n\n".join([para] * 125) + "\n"
         _, hits_e = doc_complexity.analyze_doc_complexity(doc_err, check_notes.markdown_lines)
         doc101_e = [h for h in hits_e if h[3].startswith("DOC101 ")]
         self.assertEqual(len(doc101_e), 1)

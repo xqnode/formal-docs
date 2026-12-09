@@ -33,8 +33,8 @@ DOC_RULES = frozenset({"DOC101", "DOC102", "DOC103", "DOC104"})
 DOC_IGNORE_ALLOWED_KEYS = frozenset({"rules", "reason"})
 
 DEFAULT_THRESHOLDS = {
-    "prose_warn": 10000,
-    "prose_error": 14000,
+    "prose_warn": 8000,
+    "prose_error": 12000,
     "sum_cc_warn": 50,
     "sum_cc_error": 80,
     "h3_warn": 14,
@@ -396,10 +396,19 @@ def check_doc_complexity(text: str, scanner, config: dict | None = None) -> list
     return findings
 
 
-def format_doc_profile(metrics: dict) -> str:
+def format_doc_profile(metrics: dict, visual_pressure: dict[str, int] | None = None) -> str:
     """Render a compact one-line whole-article complexity profile."""
-    return (
+    base = (
         f"文档画像：{metrics['total_lines']} 行 | 正文 {metrics['prose_chars']} 字 | 代码 {metrics['code_lines']} 行 | "
         f"{metrics['visuals']} 图 {metrics['tables']} 表 | H2/H3/H4+={metrics['h2']}/{metrics['h3']}/{metrics['h4_plus']} | "
         f"PY {metrics['py_functions']} 函数 SumCC={metrics['py_sum_cc']} | 综合负担：{metrics['burden_grade']}"
     )
+    if visual_pressure is not None:
+        base += (
+            f" | 视觉压迫：胶囊墙 {visual_pressure.get('capsule_wall', 0)} / "
+            f"砖头段 {visual_pressure.get('brick_para', 0)} / "
+            f"长括号 {visual_pressure.get('long_paren', 0)} / "
+            f"长句 {visual_pressure.get('long_sentence', 0)} / "
+            f"无呼吸带 {visual_pressure.get('no_breather', 0)}"
+        )
+    return base

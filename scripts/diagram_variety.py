@@ -567,7 +567,7 @@ def check_svg_density(line_no: int, svg_path: Path) -> list[tuple[str, int, str,
         if "DIAG104" in ignores:
             findings.append(("INFO", line_no, "图解密度", f"DIAG104 仅此图豁免（{ignores['DIAG104']}）；{detail}"))
         else:
-            findings.append(("WARN", line_no, "图解密度", detail))
+            findings.append(("ERROR", line_no, "图解密度", detail))
 
     for kind, tip_x, tip_y, dist in info.get("arrow_issues", []):
         if kind == "protrude":

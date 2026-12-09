@@ -44,6 +44,7 @@ if __package__:
         _inline_code_ranges,
         _yaml_frontmatter_end,
         analyze as analyze_reading,
+        analyze_prose_readability,
         check_burden_gates,
         check_prose_readability,
         document_report,
@@ -72,6 +73,7 @@ else:
         _inline_code_ranges,
         _yaml_frontmatter_end,
         analyze as analyze_reading,
+        analyze_prose_readability,
         check_burden_gates,
         check_prose_readability,
         document_report,
@@ -1158,12 +1160,13 @@ def check_file(path: Path, cfg: dict, space: bool | None, rules: dict | None = N
     findings.extend(Finding(*item) for item in check_function_docstrings(lines, scanner))
     findings.extend(Finding(*item) for item in check_evidence_framing(lines, scanner))
     findings.extend(Finding(*item) for item in check_burden_gates(text, scanner, cfg, doc_path=path, config_dir=config_dir))
-    findings.extend(Finding(*item) for item in check_prose_readability(text, scanner))
+    prose_findings, visual_pressure = analyze_prose_readability(text, scanner)
+    findings.extend(Finding(*item) for item in prose_findings)
     findings.extend(Finding(*item) for item in check_diagram_variety(path, text, scanner))
     doc_metrics, doc_findings = analyze_doc_complexity(text, scanner, cfg)
     findings.extend(Finding(*item) for item in doc_findings)
     if profile_out is not None:
-        profile_out.append(format_doc_profile(doc_metrics))
+        profile_out.append(format_doc_profile(doc_metrics, visual_pressure=visual_pressure))
     findings.extend(Finding("WARN", c["line"], "阅读负担",
                             f'{c["rule"]} {c["reason"]} id={c["id"]}')
                     for c in analyze_reading(text, scanner, cfg)["candidates"])
