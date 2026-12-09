@@ -29,7 +29,7 @@ class TestReviewPreflight(unittest.TestCase):
   ERROR L10   [禁用词] 出现内部话术
   WARN  L22   [口播词] 出现「来看」
   WARN  L35   [DIAG101] 图解缺少 diagram-type 声明
-  WARN  L40   [SHOT101] 存在界面验证但无真实截图
+  WARN  L40   [段落可读性] RD307 单段正文达 290 字
   WARN  L45   [证据边界] EVD103：出现无依据的群体泛化带入
   WARN  L50   [其他提示] 普通建议
   INFO  L60   [参考] 信息项
@@ -41,10 +41,10 @@ class TestReviewPreflight(unittest.TestCase):
         self.assertEqual(parsed["summary"], {"ERROR": 1, "WARN": 5, "INFO": 1})
         self.assertEqual(len(parsed["errors"]), 1)
         self.assertEqual(parsed["errors"][0]["line"], 10)
-        # 口播词, DIAG101, SHOT101, EVD103 must all be surfaced as high-risk warnings
+        # 口播词, DIAG101, RD307, EVD103 must all be surfaced as high-risk warnings
         self.assertEqual(len(parsed["high_risk_warnings"]), 4)
         self.assertEqual(parsed["other_warnings_count"], 1)
-        self.assertEqual(len(parsed["fluency_warnings"]), 2)
+        self.assertEqual(len(parsed["fluency_warnings"]), 3)
         self.assertEqual(parsed["fluency_warnings"][0]["kind"], "口播词")
 
     def test_extract_bare_images_strips_alt_and_skips_fences_and_urls(self):

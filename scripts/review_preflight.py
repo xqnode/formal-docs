@@ -42,13 +42,10 @@ HIGH_RISK_WARN_PATTERNS = (
     "去 AI",
     "DIAG101",
     "DIAG102",
-    "DIAG104",
     "DIAG106",
-    "SHOT101",
-    "RD301",
-    "RD302",
     "RD303",
     "RD304",
+    "RD307",
     "FMT302",
     "OPN101",
     "COM203",
@@ -58,7 +55,7 @@ HIGH_RISK_WARN_PATTERNS = (
     "EVD103",
 )
 
-FLUENCY_WARN_PATTERNS = ("口播", "禁用", "语气", "去 AI", "RD301", "RD302", "RD304", "OPN101", "EVD103")
+FLUENCY_WARN_PATTERNS = ("口播", "禁用", "语气", "去 AI", "RD304", "RD307", "OPN101", "EVD103")
 
 # Image references outside fenced code blocks.
 MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))(?:\s+[\"'][^\"']*[\"'])?\s*\)")

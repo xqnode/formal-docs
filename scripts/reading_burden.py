@@ -1957,15 +1957,28 @@ def analyze_prose_readability(text: str, scanner) -> tuple[list[tuple[str, int, 
     preamble_flagged_lines: set[int] = set()
     if preamble_paras:
         preamble_paths: list[str] = []
-        for _, p_text, _ in preamble_paras:
-            preamble_paths.extend(_extract_file_paths(p_text))
+        first_path_para_line = preamble_paras[0][0]
+        found_path_para = False
+        for p_line, p_text, _ in preamble_paras:
+            found = _extract_file_paths(p_text)
+            if found:
+                if not found_path_para:
+                    first_path_para_line = p_line
+                    found_path_para = True
+                preamble_paths.extend(found)
         if len(preamble_paths) >= PROSE_PATH_WALL_COUNT:
-            first_p_line = preamble_paras[0][0]
             detail = (
                 f"RD308 开篇导语（首个 H2 前）集中堆砌 {len(preamble_paths)} 个文件路径（上限 {PROSE_PATH_WALL_COUNT - 1} 个）；"
                 "开篇罗列成串路径易造成视觉压迫，请在对应小节讲到代码时就近点明，或改用简表集中对照"
             )
-            record_hard("RD308", first_p_line, detail, first_p_line, "capsule_wall", allow_preamble_ignore=True)
+            record_hard(
+                "RD308",
+                first_path_para_line,
+                detail,
+                first_path_para_line,
+                "capsule_wall",
+                allow_preamble_ignore=True,
+            )
             for p_line, _, _ in preamble_paras:
                 preamble_flagged_lines.add(p_line)
 
@@ -2004,6 +2017,7 @@ def analyze_prose_readability(text: str, scanner) -> tuple[list[tuple[str, int, 
                 )
                 record_hard("RD308", start_line, detail, start_line, "capsule_wall")
                 rd308_hit = True
+        rd308_capsule_hit = False
         if not rd308_hit and not in_container:
             cap_spans, raw_code_chars, visual_ratio = _inline_code_capsule_metrics(block_text)
             if cap_spans >= PROSE_CAPSULE_MIN_SPANS and (
@@ -2016,8 +2030,9 @@ def analyze_prose_readability(text: str, scanner) -> tuple[list[tuple[str, int, 
                 )
                 record_hard("RD308", start_line, detail, start_line, "capsule_wall")
                 rd308_hit = True
+                rd308_capsule_hit = True
 
-        if not in_container and code_span_count >= PROSE_INLINE_CODE_SPANS:
+        if not in_container and not rd308_capsule_hit and code_span_count >= PROSE_INLINE_CODE_SPANS:
             findings.append((
                 "WARN", start_line, "段落可读性",
                 f"RD303 单段包含 {code_span_count} 处行内代码标记（建议不超过 {PROSE_INLINE_CODE_SPANS - 1} 处）；"

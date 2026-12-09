@@ -976,8 +976,9 @@ class ProseReadabilityTests(unittest.TestCase):
         self.assertIn("RD304", res.stdout)
 
     def test_rd308_path_wall_capsule_wall_dedup_and_false_positive_guards(self):
-        # Preamble (before first H2) stacking 4 paths -> single RD308 ERROR (deduped against single-paragraph check)
+        # Preamble (before first H2) stacking 4 paths on L3 after a clean L1 -> single RD308 ERROR reported at L3
         preamble_doc = (
+            "上一节我们已经完成了基础数据建模，接下来继续完善检索链路。\n\n"
             "本节涉及 `backend/app/api/routes.py`、`backend/app/services/graph.py`、"
             "`backend/app/models/chunk.py` 和 `backend/tests/test_graph.py` 四个核心文件。\n\n"
             "## 正文\n\n简短说明。\n"
@@ -985,7 +986,7 @@ class ProseReadabilityTests(unittest.TestCase):
         p_findings = check_prose_readability(preamble_doc, markdown_lines)
         p_rd308 = [f for f in p_findings if "RD308" in f[3]]
         self.assertEqual(len(p_rd308), 1, p_findings)
-        self.assertEqual(p_rd308[0][0], "ERROR")
+        self.assertEqual((p_rd308[0][0], p_rd308[0][1]), ("ERROR", 3))
 
         # Slash word pairs (PDF/Markdown, ERROR/WARN, GET/POST), dates (2026/12/09), and URLs must NOT trigger RD308.
         safe_slashes = (
@@ -995,15 +996,16 @@ class ProseReadabilityTests(unittest.TestCase):
         )
         self.assertEqual(check_prose_readability(safe_slashes, markdown_lines), [])
 
-        # Capsule wall: >=12 inline code spans + >=120 raw code chars + >=45% visual ratio -> RD308 ERROR
+        # Capsule wall: >=12 inline code spans + >=120 raw code chars + >=45% visual ratio -> RD308 ERROR (and no duplicate RD303)
         capsule_doc = (
             "## 胶囊墙\n\n"
             "参数依次包括 "
-            + "、".join(f"`config_option_item_{i}`" for i in range(13))
-            + " 共十三项。\n"
+            + "、".join(f"`config_option_item_{i}`" for i in range(16))
+            + " 共十六项。\n"
         )
         cap_findings = check_prose_readability(capsule_doc, markdown_lines)
         self.assertTrue(any(lvl == "ERROR" and "RD308" in msg for lvl, _, _, msg in cap_findings), cap_findings)
+        self.assertFalse(any("RD303" in msg for _, _, _, msg in cap_findings), cap_findings)
 
         # Normal 8-span technical paragraph with long identifiers must NOT false-trigger RD308
         normal_tech = (
