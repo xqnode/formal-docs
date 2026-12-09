@@ -226,6 +226,7 @@ class TestReviewPreflight(unittest.TestCase):
         self.assertEqual(agg["counts"]["blind_review_issues"], 2)
         self.assertEqual(agg["counts"]["p0_issues"], 1)
         self.assertEqual(agg["issues"][0]["severity"], "P0_必改")
+        self.assertIn("四大板块独立审查汇总", agg["markdown"])
         self.assertIn("2 分钟主编扫读清单", agg["markdown"])
         self.assertIn("高危 WARN", agg["markdown"])
         self.assertIn("闭卷读者答题核对", agg["markdown"])
@@ -238,6 +239,10 @@ class TestReviewPreflight(unittest.TestCase):
         indented = "\n".join(f"    {line}" for line in source.splitlines())
         wrapped = f"async def _workflow():\n{indented}\n"
         ast.parse(wrapped)
+        # Technical & diagram semantic reviews must require source-truth grounding
+        self.assertIn("严禁脱源盲审", source)
+        self.assertIn("严禁脱源猜图", source)
+        self.assertGreaterEqual(source.count("配套源码：{code_dir"), 2)
 
 
 if __name__ == "__main__":

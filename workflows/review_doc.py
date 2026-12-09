@@ -15,7 +15,7 @@
 设计约束：
 - 全程只读，不修改目标文档或源码，不自动提交/发布。
 - 规则单一归属：所有细则通过绝对路径指向 references/*.md，不在本脚本复制规则条文。
-- 物理隔离：每个盲审 Agent 零历史启动；图解专检仅传裸图路径（剥离 alt）；读者盲审绝不传源码与答案。
+- 物理隔离：每个审查 Agent 零写作历史启动（隔离作者辩护）；技术硬审必须加载配套源码与一手资料核验事实，严禁脱源盲审；图解专检剥离 Markdown alt 做视觉直观核查并对照源码核对技术语义；闭卷读者顺句审物理隔离源码与答案。
 """
 import json
 import sys
@@ -137,8 +137,8 @@ log(
 if comp and not comp.get("error"):
     log(f"配套源码: {comp['source_files_count']} 文件 | 增量标记残留={len(comp['incremental_tag_leaks'])}")
 
-# ── Phase 2: 物理隔离并行盲审 ──────────────────────────────────────────────────
-phase("Phase 2: 物理隔离并行盲审")
+# ── Phase 2: 物理隔离并行独立审查 ──────────────────────────────────────────────
+phase("Phase 2: 物理隔离并行独立审查")
 
 mechanical_brief = json.dumps(
     {
@@ -168,19 +168,19 @@ mechanical_brief = json.dumps(
 
 review_tasks = []
 
-# 1) 技术、代码与教学推导硬审（始终执行）
-tech_prompt = f"""你是独立的「技术、代码与教学硬审」只读审稿人（零写作历史，不得修改任何文件）。
+# 1) 真相源技术、代码与教学硬审（始终执行；只隔离作者辩护，严禁脱源盲审）
+tech_prompt = f"""你是独立的「真相源技术、代码与教学硬审」只读审稿人（零写作历史、隔离作者辩护，不得修改任何文件；严禁脱源盲审，必须读取真实源码与本地一手资料交叉核验）。
 
 审查目标：
 - 文档路径：{doc_path}
-- 配套源码：{code_dir if code_dir else "未提供（仅核对正文内代码与命令）"}
+- 配套源码：{code_dir if code_dir else "未提供（请先定位正文引用的本地源码/测试/数据文件；确实无本地真相源的项写入 unverified，严禁凭印象放行）"}
 
 必读细则（按需查阅，不凭印象猜规则）：
 - {REFS_DIR / "code-review.md"}
 - {REFS_DIR / "minimal-implementation.md"}
 - {REFS_DIR / "concurrency-security.md"}
 - {REFS_DIR / "beginner-reasoning.md"}
-- {REFS_DIR / "review-loop.md"}（重点看「四大板块审核总清单」与「技术与教学审查」）
+- {REFS_DIR / "review-loop.md"}（重点看「直观核查与真相源事实核验分层」「四大板块审核总清单」与「技术与教学审查」）
 
 Phase 1 机械预检结果（供定位线索，不替代人工判断）：
 ```json
@@ -189,13 +189,13 @@ Phase 1 机械预检结果（供定位线索，不替代人工判断）：
 
 要求：
 1. 按「业务目标与方案适合度 → 反例验证 → 实现正确性 → 教学推导与一致性」逐项审查；
-2. 若提供了配套源码，重点核对正文代码块/命令/路径与源码是否脱节；
+2. 凡涉及代码/SQL 片段（含节选 CTE、变量与导入完整度）、并发与状态机、接口参数与返回值、实测/评测数字与归因、测试断言口径，必须实际读取配套源码与本地一手资料交叉核验，严禁脱源猜对错；
 3. 输出前尝试反驳自己的候选问题，剔除误报，不凑数量（无实质问题可返回空 `issues`）；
-4. 无法实跑验证的项写入 `unverified`，绝不猜测或虚构运行结果。
+4. 涉及外部库/工具行为或实跑结果但当前只读沙箱无法联网/实跑验证的项，必须写入 `unverified` 交主控补验，绝不猜测或虚构运行结果。
 """
 review_tasks.append(("技术与代码硬审", tech_prompt, ISSUE_REVIEW_SCHEMA))
 
-# 2) 遮 alt 图解与代码注释专检（有图或有代码块时触发）
+# 2) 遮 alt 图解（视觉直观 + 源码语义）与代码注释专检（有图或有代码块时触发）
 should_run_visual = enable_visual_review and (bool(images) or code_summary["total_blocks"] > 0)
 if should_run_visual:
     # 物理剥离 Markdown alt，只传递裸图路径
@@ -205,7 +205,8 @@ if should_run_visual:
 
 审查目标：
 - 文档路径：{doc_path}
-- 裸图清单（已物理剥离 Markdown alt 文本，请直接用 read_file 读图并核对箭头因果、文字密度与渲染可读性）：
+- 配套源码：{code_dir if code_dir else "未提供（涉及图解技术语义与源码对照且本地不可得时写入 unverified）"}
+- 裸图清单（已物理剥离 Markdown alt 文本，请直接用 read_file 读图并先做视觉直观核查，再结合源码核对技术语义）：
 ```json
 {bare_images_json}
 ```
@@ -215,11 +216,11 @@ if should_run_visual:
 ```
 
 必读细则：
-- {REFS_DIR / "diagrams.md"}（5 秒可读密度红线、图型匹配、渲染交付）
+- {REFS_DIR / "diagrams.md"}（5 秒可读密度红线、图型匹配、渲染交付、图文语义核对）
 - {REFS_DIR / "structure-template.md"}（搜索「条件分支的教学注释」与「代码呈现与注释闸门」）
 
 要求：
-1. 对每张存在的本地图片直接用 read_file 目检：排查文字溢出、压线、遮挡、信息过密、箭头逻辑与正文源码不一致；无法读取或不存在的图片写入 `unverified` 或报 P0；
+1. 对每张存在的本地图片直接用 read_file 目检并拆清两层：① 视觉直观核查（文字溢出、压线、遮挡、信息过密、跨节撞脸）；② 技术语义核验（对照配套源码核对节点名、箭头方向、合法/异常/防环分叉与状态机语义，严禁脱源猜图）；无法读取或不存在的图片写入 `unverified` 或报 P0；
 2. 审查文档中的非平凡代码块（条件分支、边界处理、异常/清理路径、非显然常量）是否缺少必要业务注释，或是否存在刷屏无效注释；
 3. 严禁凑数，所有问题必须附精确文件/行号或图片路径及实据。
 """
@@ -255,7 +256,7 @@ Phase 1 中文顺句/口播词相关 WARN（不因 exit=0 放行，须逐条核�
 """
     review_tasks.append(("闭卷读者与中文顺句盲审", reader_prompt, READER_REVIEW_SCHEMA))
 
-log(f"启动 {len(review_tasks)} 路零历史并行盲审: {[t[0] for t in review_tasks]}")
+log(f"启动 {len(review_tasks)} 路零写作历史并行独立审查: {[t[0] for t in review_tasks]}")
 
 raw_results = await parallel(
     review_tasks,
@@ -279,7 +280,7 @@ aggregated = aggregate_review_report(preflight, reviews_by_role)
 counts = aggregated["counts"]
 log(
     f"聚合完成: 机械ERROR={counts['mechanical_errors']} | 高危WARN={counts['high_risk_warnings']} | "
-    f"源码标签残留={counts['companion_tag_leaks']} | 盲审问题={counts['blind_review_issues']} (P0={counts['p0_issues']})"
+    f"源码标签残留={counts['companion_tag_leaks']} | 独立审查问题={counts['blind_review_issues']} (P0={counts['p0_issues']})"
 )
 
 if output_path:

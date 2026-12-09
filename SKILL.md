@@ -35,7 +35,7 @@ metadata:
 | 开头与学习目的 | [开头入口](references/structure-template.md#开头的读者入口)及[教学推导](references/beginner-reasoning.md#固定复核流程灵活组织正文)；系列课及试读追加[课程开头与试读](references/course-notes.md#课程开头与试读) |
 | 局部改名 | [命名与字段解释](references/beginner-reasoning.md#命名与字段解释)，核对受影响引用、契约与必要回归 |
 | 代码审查或实现精简 | [代码审查入口](references/code-review.md)，先判断需求、职责与行为，再查对应技术细则 |
-| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)与[中文顺句](references/chinese-fluency.md#人工自查清单)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)、[操作与运行](references/course-notes.md#操作与运行)与[运行截图](references/course-notes.md#运行截图)，系列追加[课节分配](references/course-balance.md)。拟定课程大纲或任何新写／整篇重构课节的落稿与配图方案（含单节；配图须显式拆列「原理图」与「真实运行截图」，无界面变化须注明跳过理由）后、交付用户拍板前，默认先按[方案反方挑刺盲审](references/course-balance.md#方案交付前的反方挑刺盲审)派 1 个零上下文只读子代理挑硬伤，主控裁决修订后再呈交拍板；新写完整课节或长文跑完 `--draft` 后，默认派 1 个零上下文只读子代理按 `chinese-fluency.md` 做轻量顺句盲审，主控裁决修订并重跑 `--draft` 后再交付；整篇审查涉及实现代码时，同时走代码审查入口 |
+| 新写、续写或整篇教学审查 | [结构与写作](references/structure-template.md)、[教学推导](references/beginner-reasoning.md)与[中文顺句](references/chinese-fluency.md#人工自查清单)的适用内容；课程追加[课程开头与试读](references/course-notes.md#课程开头与试读)、[操作与运行](references/course-notes.md#操作与运行)与[运行截图](references/course-notes.md#运行截图)，系列追加[课节分配](references/course-balance.md)。拟定课程大纲或任何新写／整篇重构课节的落稿与配图方案（含单节；配图须显式拆列「原理图」与「真实运行截图」，无界面变化须注明跳过理由）后、交付用户拍板前，默认先按[方案外审](references/course-balance.md#方案交付前的反方外审)调用外部异构模型在工作区先读真实源码、前序已发课节与本地真实证据再做反方外审，主控裁决修订后再呈交拍板；新写完整课节或长文跑完 `--draft` 后，默认按[两类审查分层](references/review-loop.md#直观核查与真相源事实核验分层)完成收口：①**直观核查**（可脱源）——派 1 个零上下文只读子代理按 `chinese-fluency.md` 做中文顺句核查并修订重跑 `--draft`（配图出图当下已由主控完成视觉直观核查）；②**终审外审**（严禁脱源盲审）——调用外部异构模型在工作区先读真实源码、前序已发课节、本地真实证据与本篇最终成图/成稿，交叉核验代码/SQL、并发与状态机、接口参数、图解技术语义、实测数字归因、外部库/工具行为（受限无网项标未验证交主控补验）与测试断言口径，主控逐条回读真相源裁决修订（大段重写顺手复核语感）并重跑 `--draft` 后交付；整篇审查涉及实现代码时，同时走代码审查入口 |
 | 独立复审 | 在已授权范围加载[复审流程](references/review-loop.md)与[四大板块审核总清单](references/review-loop.md#四大板块审核总清单统一入口)（AGY 整篇独立复审优先走 `workflows/review_doc.py` 硬流水线）；局部任务不自动派全套复审代理，专项不扩成全篇闭环 |
 | 去 AI 味、顺句或中文自然表达 | 按[人工自查清单](references/chinese-fluency.md#人工自查清单)核对（局部只查受影响段落）；仅在用户要求或已授权时加载[可选跨模型 SOP](references/chinese-fluency.md#可选跨模型独立顺句-sop)，已授权修改后重跑 `--draft` |
 
@@ -49,7 +49,7 @@ metadata:
 | Java／前端（React·Vue）／MySQL | 对应[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md)的小节；不加载无关语言 |
 | 选型或工程写法疑义／示例运行 | 分别读[工程取证](references/example-validation.md#工程写法取证)或[运行核对](references/example-validation.md#运行与结果核对)；命令另查[命令验证](references/command-validation.md)，npm按专节 |
 | 共享状态、写入、外部输入、凭据或权限 | 必查[并发与安全边界](references/concurrency-security.md)的相关内容，不以代码短或只读为理由省略适用风险判断，也不超出当前任务与课节范围强加非必要机制 |
-| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；简单流程内联 Mermaid 须满足 `DIAG106`（横向 ≤ 4 节点、纵向 ≤ 8 节点），架构/ER/多步流水线/状态机等复杂图在支持多模态看图的宿主优先派 1 个独立制图子代理按[图型制作](references/diagrams.md#图型与制作)与[渲染交付](references/diagrams.md#渲染与交付)出定制 SVG/WebP 并看图目检 |
+| 数据流、分支、状态与图 | 判断[是否需要图解](references/diagrams.md#是否需要图解)、核对[图文语义](references/diagrams.md#图文语义核对)；在支持多模态看图的宿主统一派独立制图子代理调用定制制图技能／本地 SVG 脚本按[图型制作](references/diagrams.md#图型与制作)与[渲染交付](references/diagrams.md#渲染与交付)出定制 SVG/WebP 并看图目检（课程图解默认不画内联 Mermaid；仅降级或显式要求 Mermaid 时须满足 `DIAG106`） |
 | 界面展示与运行截图 | 读[运行截图](references/course-notes.md#运行截图)；本地环境可达时由代理直接截高分图并目检归档，不在正文留 `<!-- 待截图 -->` 占位 |
 
 ## 验证与交付

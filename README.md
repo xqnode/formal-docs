@@ -13,7 +13,7 @@
 - 「审查这篇笔记与前后课节的衔接，只报告问题。」
 - 「对这篇笔记做独立复审，允许修复不改变既定方案的问题。」
 
-默认不启动子代理；独立复审与修订按用户授权执行。不从文档任务推导修改源码、提交或发布权限。
+局部修订与纯查询不自动启动子代理；新写完整课节或长文的默认闭环（方案外审、独立制图、中文顺句直观核查与终审外审）按 [SKILL.md](SKILL.md) 执行；完整多路独立复审按用户授权执行。不从文档任务推导修改源码、提交或发布权限。
 
 ## 资料组织
 
@@ -25,7 +25,7 @@
 | `references/` | 教学设计、语言／框架约定、示例验证及专项流程；由主入口按需路由 |
 | [检查与交付](references/validation.md) | 检查器选择、报告生成、退出码与人工核对 |
 | `scripts/` | 本机静态扫描、报告验证、复审预检（`review_preflight.py`）与只读代码块抽取；不运行文档中的业务代码 |
-| `workflows/` | Antigravity 可选 `run_workflow` 编排层（如只读并行盲审 `review_doc.py`）；不影响 Codex/Claude Code 使用 |
+| `workflows/` | Antigravity 可选 `run_workflow` 编排层（如只读并行独立审查 `review_doc.py`）；不影响 Codex/Claude Code 使用 |
 | `tests/` | 检查器的行为与误报边界回归测试 |
 
 规则的详细定义保留在所属参考文件，README 不另列一份规则清单。长文风正反例仅在需要时读取。
@@ -39,7 +39,7 @@ python scripts/verify_doc.py /absolute/path/note.md --draft
 python scripts/check_notes.py /absolute/path/note.md
 ```
 
-日常写作、局部修改与常规交付优先加 `--draft` 走草稿级（机械检查 + 防劝退硬闸门），配合人工通读或独立盲审；旗舰大课终版归档或明确要求完整证据链时，再用默认命令走验收级 JSON 报告（见[检查与交付](references/validation.md#检查分级)）。静态检查不替代实际运行和教学判断。
+日常写作、局部修改与常规交付优先加 `--draft` 走草稿级（机械检查 + 防劝退硬闸门），配合直观核查（看图/顺句）与真相源终审外审；旗舰大课终版归档或明确要求完整证据链时，再用默认命令走验收级 JSON 报告（见[检查与交付](references/validation.md#检查分级)）。静态检查不替代实际运行和教学判断。
 
 文风、编号、版本等项目配置见[配置说明](references/banned-phrases.md#项目配置-formal-docsjson)。抽取命令与相邻输出时使用：
 

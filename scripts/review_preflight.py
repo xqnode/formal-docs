@@ -520,7 +520,7 @@ def aggregate_review_report(
         for lk in comp["incremental_tag_leaks"]:
             lines.append(f"- `{lk['file']}:L{lk['line']}` `{lk['snippet']}`")
 
-    lines.append(f"\n## 四、四大板块独立盲审汇总（共 {len(merged_issues)} 条）")
+    lines.append(f"\n## 四、四大板块独立审查汇总（共 {len(merged_issues)} 条）")
     if not merged_issues:
         lines.append("- 未发现实质问题。")
     else:
@@ -559,7 +559,7 @@ def aggregate_review_report(
             "\n## 七、2 分钟主编扫读清单",
             "1. **开篇定调**：首段是否符合系列「上一节 → 本节目标」口吻与节奏；",
             "2. **渲染观感**：图文、表格、代码与终端截图是否清晰无丑折行，呈现方式是否符合课程品味；",
-            "3. **风险收口**：以上机械 ERROR/高危 WARN、盲审必改项与未验证项是否可接受或授权修复。",
+            "3. **风险收口**：以上机械 ERROR/高危 WARN、独立审查必改项与未验证项是否可接受或授权修复。",
         ]
     )
 
