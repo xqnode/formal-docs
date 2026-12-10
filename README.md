@@ -13,17 +13,23 @@
 - 「审查这篇笔记与前后课节的衔接，只报告问题。」
 - 「对这篇笔记做独立复审，允许修复不改变既定方案的问题。」
 
-局部修订与纯查询不自动启动子代理；新写完整课节或长文的默认闭环（方案外审、独立制图、中文顺句直观核查与终审外审）按 [SKILL.md](SKILL.md) 执行；完整多路独立复审按用户授权执行。不从文档任务推导修改源码、提交或发布权限。
+验证与复审按 [SKILL.md](SKILL.md) 的三档实质风险分级执行（局部/纯文字零子代理、常规课节 `--draft` + 单路真相源核验、旗舰/高危/显式复审走完整闭环）。不从文档任务推导修改源码、提交或发布权限。
 
 ## 资料组织
 
 | 位置 | 职责 |
 | --- | --- |
-| [SKILL.md](SKILL.md) | 任务范围、共用原则、按任务与技术栈选择资料 |
-| [代码审查入口](references/code-review.md) | 先形成代码判断，再按问题读取所属细则 |
-| [教学检查与报告](references/teaching-report.md) | 教学与跨课节报告操作、字段和失效要求；判断后读取 |
-| `references/` | 教学设计、语言／框架约定、示例验证及专项流程；由主入口按需路由 |
-| [检查与交付](references/validation.md) | 检查器选择、报告生成、退出码与人工核对 |
+| [SKILL.md](SKILL.md) | 任务范围、核心红线、按需加载表与三档验证路由 |
+| [writing-guide.md](references/writing-guide.md) | 通用写作、开头入口、教学推导与命名、代码呈现与通读复核 |
+| [course-notes.md](references/course-notes.md) | 课程开头与试读、跨课节负担、跨平台运行与 2× 高清运行截图 |
+| [chinese-fluency.md](references/chinese-fluency.md) | 中文自然表达、去 AI 味/直译腔自查与可选跨模型顺句 SOP |
+| [code-boundaries.md](references/code-boundaries.md) | 免费/VIP 并发安全边界、最小够用实现与复杂度边界 |
+| [diagrams.md](references/diagrams.md) | 定制 SVG/WebP 制图、5 秒密度红线与图文语义核对 |
+| [examples.md](references/examples.md) | 高密度正反例样文库（按需查阅） |
+| 语言约定（按栈隔离） | [Python](references/python-tutorials.md)、[Java](references/java-tutorials.md)、[前端](references/frontend-tutorials.md)、[SQL](references/sql-tutorials.md) |
+| [validation.md](references/validation.md) | 检查分级、命令抽取与 `.temp` 实测隔离、`.formal-docs.json` 配置与交付 |
+| [review-loop.md](references/review-loop.md) | 三档审查矩阵、两类审查分层、`workflows/review_doc.py` 与发布参考 |
+| 按需字典（写作期禁预读） | [gates-reference.md](references/gates-reference.md)（机械诊断码与豁免）、[acceptance-reports.md](references/acceptance-reports.md)（旗舰验收级 JSON 报告） |
 | `scripts/` | 本机静态扫描、报告验证、复审预检（`review_preflight.py`）与只读代码块抽取；不运行文档中的业务代码 |
 | `workflows/` | Antigravity 可选 `run_workflow` 编排层（如只读并行独立审查 `review_doc.py`）；不影响 Codex/Claude Code 使用 |
 | `tests/` | 检查器的行为与误报边界回归测试 |
@@ -39,15 +45,15 @@ python scripts/verify_doc.py /absolute/path/note.md --draft
 python scripts/check_notes.py /absolute/path/note.md
 ```
 
-日常写作、局部修改与常规交付优先加 `--draft` 走草稿级（机械检查 + 防劝退硬闸门），配合直观核查（看图/顺句）与真相源终审外审；旗舰大课终版归档或明确要求完整证据链时，再用默认命令走验收级 JSON 报告（见[检查与交付](references/validation.md#检查分级)）。静态检查不替代实际运行和教学判断。
+日常写作、局部修改与常规交付优先加 `--draft` 走草稿级（机械检查 + 防劝退硬闸门）；旗舰大课终版归档或明确要求完整证据链时，再用默认命令走验收级 JSON 报告（见[检查分级](references/validation.md#检查分级与统一命令)）。静态检查不替代实际运行和教学判断。
 
-文风、编号、版本等项目配置见[配置说明](references/banned-phrases.md#项目配置-formal-docsjson)。抽取命令与相邻输出时使用：
+项目配置见[配置说明](references/validation.md#项目配置-formal-docsjson)。抽取命令与相邻输出时使用：
 
 ```bash
 python scripts/extract_blocks.py /absolute/path/note.md --language bash
 ```
 
-该工具只输出 JSON，不执行抽取的命令；执行环境与结果核对见[命令验证](references/command-validation.md)。
+该工具只输出 JSON，不执行抽取的命令；执行环境与结果核对见[命令抽取与本地实测隔离](references/validation.md#命令抽取与本地实测隔离)。
 
 ## 技能维护硬约束
 

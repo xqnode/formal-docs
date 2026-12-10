@@ -176,11 +176,9 @@ tech_prompt = f"""你是独立的「真相源技术、代码与教学硬审」�
 - 配套源码：{code_dir if code_dir else "未提供（请先定位正文引用的本地源码/测试/数据文件；确实无本地真相源的项写入 unverified，严禁凭印象放行）"}
 
 必读细则（按需查阅，不凭印象猜规则）：
-- {REFS_DIR / "code-review.md"}
-- {REFS_DIR / "minimal-implementation.md"}
-- {REFS_DIR / "concurrency-security.md"}
-- {REFS_DIR / "beginner-reasoning.md"}
-- {REFS_DIR / "review-loop.md"}（重点看「直观核查与真相源事实核验分层」「四大板块审核总清单」与「技术与教学审查」）
+- {REFS_DIR / "code-boundaries.md"}
+- {REFS_DIR / "writing-guide.md"}
+- {REFS_DIR / "review-loop.md"}（重点看「直观核查与真相源事实核验分层」与「执行入口与四大板块审核总清单」）
 
 Phase 1 机械预检结果（供定位线索，不替代人工判断）：
 ```json
@@ -217,7 +215,8 @@ if should_run_visual:
 
 必读细则：
 - {REFS_DIR / "diagrams.md"}（5 秒可读密度红线、图型匹配、渲染交付、图文语义核对）
-- {REFS_DIR / "structure-template.md"}（搜索「条件分支的教学注释」与「代码呈现与注释闸门」）
+- {REFS_DIR / "writing-guide.md"}（搜索「代码呈现与增量标注」）
+- {REFS_DIR / "gates-reference.md"}（仅按需查阅「教学代码注释闸门」）
 
 要求：
 1. 对每张存在的本地图片直接用 read_file 目检并拆清两层：① 视觉直观核查（文字溢出、压线、遮挡、信息过密、跨节撞脸）；② 技术语义核验（对照配套源码核对节点名、箭头方向、合法/异常/防环分叉与状态机语义，严禁脱源猜图）；无法读取或不存在的图片写入 `unverified` 或报 P0；
@@ -247,7 +246,7 @@ Phase 1 中文顺句/口播词相关 WARN（不因 exit=0 放行，须逐条核�
 
 必读细则：
 - {REFS_DIR / "chinese-fluency.md"}（仅读「人工自查清单」）
-- {REFS_DIR / "structure-template.md"}（仅读「通读与可读性复核」）
+- {REFS_DIR / "writing-guide.md"}（仅读「通读与可读性复核」）
 
 要求：
 1. 代入目标读者从头到尾通读，定位术语跳步、压缩词（如原子替换/落盘/透传等未解释直出）、AI 味/口播腔、砖头长段与首次出现未解释；

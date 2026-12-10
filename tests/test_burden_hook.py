@@ -40,7 +40,7 @@ class BurdenHookTests(unittest.TestCase):
             "docs/lessons/03-记录.md",
             "docs/milestones/M2.md",
             ".planning/draft.md",
-            "skills/formal-docs/references/reading-burden.md",
+            "skills/formal-docs/references/gates-reference.md",
         ):
             p = self.root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
